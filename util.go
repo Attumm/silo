@@ -3,10 +3,45 @@ package main
 // utils
 
 import (
+	"errors"
 	"path/filepath"
 	"strconv"
 	"strings"
 )
+
+var errInvalidPath = errors.New("invalid path")
+
+// safeJoinBase joins base, optional subdirectories, and filename while guaranteeing
+// the resulting path stays strictly inside base.
+func safeJoinBase(base string, dirs []string, filename string) (string, error) {
+	if filename == "" || filename == "." || filename == ".." || strings.ContainsAny(filename, "/\\\x00") {
+		return "", errInvalidPath
+	}
+	absBase, err := filepath.Abs(base)
+	if err != nil {
+		return "", err
+	}
+	parts := []string{absBase}
+	for _, d := range dirs {
+		if strings.ContainsRune(d, '\x00') {
+			return "", errInvalidPath
+		}
+		for _, seg := range strings.FieldsFunc(d, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if seg == "" || seg == "." || seg == ".." {
+				return "", errInvalidPath
+			}
+			parts = append(parts, seg)
+		}
+	}
+	parts = append(parts, filename)
+	target := filepath.Clean(filepath.Join(parts...))
+
+	rel, err := filepath.Rel(absBase, target)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", errInvalidPath
+	}
+	return target, nil
+}
 
 // Remove all chars that are not lower or uppercase alphabet
 // And allow for one dot in succesion.

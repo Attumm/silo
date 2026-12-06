@@ -1,6 +1,7 @@
 package main
 
 import (
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,6 +26,14 @@ func (c *CacheFiles) Set(k string, f *File) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 	c.Items[k] = f
+	c.Cycle = time.Now().UnixNano()
+}
+
+func (c *CacheFiles) Delete(k string) {
+	c.Mu.Lock()
+	defer c.Mu.Unlock()
+	delete(c.Items, k)
+	c.Cycle = time.Now().UnixNano()
 }
 
 func (c *CacheFiles) Get(k string) (*File, bool) {
@@ -42,6 +51,8 @@ func (c *CacheFiles) Update(newItems CacheMap) {
 }
 
 func (c *CacheFiles) Length() int {
+	c.Mu.RLock()
+	defer c.Mu.RUnlock()
 	return len(c.Items)
 }
 
@@ -140,7 +151,11 @@ func (f File) relativePath() string {
 }
 
 func (f File) urlEncoded() string {
-	return url.PathEscape(f.relativePath())
+	parts := removeEmpty(strings.Split(filepath.ToSlash(f.relativePath()), "/"))
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
 
 func (f File) urlFor(s string) string {
@@ -148,6 +163,10 @@ func (f File) urlFor(s string) string {
 }
 
 func (f *File) SetContentType() {
+	if extType := mime.TypeByExtension(filepath.Ext(f.Name)); extType != "" {
+		f.ContentType = extType
+		return
+	}
 	osFile, err := os.Open(f.fullPath())
 	if err != nil {
 		return
@@ -157,7 +176,6 @@ func (f *File) SetContentType() {
 	if _, err := osFile.Read(buffer); err != nil {
 		return
 	}
-	osFile.Seek(0, 0)
 	f.ContentType = http.DetectContentType(buffer)
 }
 
@@ -172,7 +190,7 @@ func (f File) ListFile() ListFile {
 		ContentURL:  f.urlFor("content"),
 		VideoURL:    f.urlFor("video"),
 		ViewURL:     f.urlFor("view"),
-		Directories: removeEmpty(strings.Split(f.RelPath, "/")), //string(filepath.Separator))),
+		Directories: removeEmpty(strings.Split(filepath.ToSlash(f.RelPath), "/")),
 	}
 }
 

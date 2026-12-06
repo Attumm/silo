@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silo — Choose Frontend</title>
+  <style>
+    :root { --bg: #0c0d10; --card: #151820; --border: #262b38; --text: #eef1f6; --muted: #8b95a7; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 24px;
+    }
+    main { max-width: 760px; width: 100%; }
+    h1 { margin: 0 0 6px; font-size: 1.75rem; letter-spacing: -0.02em; }
+    p.sub { margin: 0 0 28px; color: var(--muted); }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+    a.card {
+      display: block; text-decoration: none; color: inherit;
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 24px; transition: transform 0.15s, border-color 0.15s;
+    }
+    a.card:hover { transform: translateY(-3px); }
+    a.card.codrops:hover { border-color: #c8ff00; }
+    a.card.themeforest:hover { border-color: #3b82f6; }
+    .tag {
+      display: inline-block; font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
+      letter-spacing: 0.08em; padding: 3px 9px; border-radius: 999px; margin-bottom: 14px;
+    }
+    .codrops .tag { background: rgba(200,255,0,0.14); color: #c8ff00; }
+    .themeforest .tag { background: rgba(59,130,246,0.16); color: #60a5fa; }
+    h2 { margin: 0 0 8px; font-size: 1.25rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.92rem; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Silo</h1>
+    <p class="sub">Choose a bundled zero-npm frontend to explore your files.</p>
+    <div class="cards">
+      <a class="card codrops" href="/codrops/">
+        <span class="tag">Experimental</span>
+        <h2>Codrops UI →</h2>
+        <p>Editorial obsidian &amp; bone aesthetic with kinetic hover-reveal index, asymmetric gallery grid, and theatrical lightbox.</p>
+      </a>
+      <a class="card themeforest" href="/themeforest/">
+        <span class="tag">SaaS Dashboard</span>
+        <h2>ThemeForest UI →</h2>
+        <p>Polished cloud-drive workspace with sidebar navigation, media filters, grid/table views, drag-and-drop uploads, and dark/light themes.</p>
+      </a>
+      <a class="card" href="/classic/">
+        <span class="tag" style="background: rgba(79,140,255,0.16); color: #4f8cff;">Minimal</span>
+        <h2>Classic UI →</h2>
+        <p>Lightweight, fast zero-npm grid &amp; list browser with media lightbox and drag-and-drop uploads.</p>
+      </a>
+      <a class="card" href="/legacy/">
+        <span class="tag" style="background: rgba(255,255,255,0.08); color: var(--muted);">Original</span>
+        <h2>Original Vue UI →</h2>
+        <p>The original 2019 single-file Vue frontend from the repository root.</p>
+      </a>
+    </div>
+  </main>
+</body>
+</html>
