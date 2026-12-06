@@ -470,6 +470,8 @@ async function fetchHealth() {
     els.accessModeBadge.classList.toggle('is-readonly', state.readonly);
 
     els.inboxBadge.hidden = !state.inbox;
+    const dlnaEl = document.getElementById('dlnaBadge');
+    if (dlnaEl) dlnaEl.hidden = !data.dlna;
 
     els.remuxBadge.textContent = state.remux ? 'FFmpeg Remux' : 'FFmpeg Off';
     els.remuxBadge.className = `sys-badge ${state.remux ? 'sys-badge-remux-on' : 'sys-badge-muted'}`;
@@ -1255,26 +1257,31 @@ function openProtocolsModal(highlightId = '') {
     </div>
     <span>100% Zero-Index Memory Cache</span>`;
 
+  const dlnaOn = Boolean(state.health?.dlna);
+  const subsonicOn = Boolean(state.health?.subsonic);
+  const webdavOn = Boolean(state.health?.webdav);
+  const s3ApiOn = Boolean(state.health?.s3Api);
+
   const cards = [
     {
       id: 'dlna',
-      badge: 'Smart TVs · UPnP',
-      badgeClass: 'type-video',
+      badge: dlnaOn ? 'Active · Smart TVs' : 'Off (-dlna=true)',
+      badgeClass: dlnaOn ? 'type-video' : 'type-other',
       title: 'DLNA / UPnP MediaServer (DMS-1.50)',
-      desc: 'Auto-discovered on LAN by LG webOS, Samsung Tizen, Sony Bravia, Roku, and VLC via SSDP (239.255.255.250:1900) with Samsung/LG subtitle & byte-range headers.',
+      desc: 'Opt-in via -dlna=true. Auto-discovered on LAN by LG webOS, Samsung Tizen, Sony Bravia, Roku, and VLC via SSDP (239.255.255.250:1900).',
       url: `${origin}/dlna/device.xml`,
-      actionLabel: 'Device XML',
-      actionHref: `${origin}/dlna/device.xml`,
+      actionLabel: dlnaOn ? 'Device XML' : '',
+      actionHref: dlnaOn ? `${origin}/dlna/device.xml` : '',
     },
     {
       id: 'subsonic',
-      badge: 'Music Players',
-      badgeClass: 'type-audio',
+      badge: subsonicOn ? 'Active · Music Apps' : 'Off (-subsonic=true)',
+      badgeClass: subsonicOn ? 'type-audio' : 'type-other',
       title: 'OpenSubsonic Music Server API (/rest/)',
-      desc: 'Enter this server root URL in Symfonium, Feishin, Supersonic, Amperfy, DSub, or Play:Sub to browse artists/albums and stream audio from Cache.',
+      desc: 'Opt-in via -subsonic=true. Enter this server root URL in Symfonium, Feishin, Supersonic, Amperfy, DSub, or Play:Sub.',
       url: origin,
-      actionLabel: 'Test Ping JSON',
-      actionHref: `${origin}/rest/ping.view?v=1.16.1&c=silo&f=json`,
+      actionLabel: subsonicOn ? 'Test Ping JSON' : '',
+      actionHref: subsonicOn ? `${origin}/rest/ping.view?v=1.16.1&c=silo&f=json` : '',
     },
     {
       id: 'xspf',
@@ -1318,18 +1325,18 @@ function openProtocolsModal(highlightId = '') {
     },
     {
       id: 'webdav',
-      badge: 'Network Mount',
-      badgeClass: 'type-image',
+      badge: webdavOn ? 'Active · Network Mount' : 'Off (-webdav=true)',
+      badgeClass: webdavOn ? 'type-image' : 'type-other',
       title: 'WebDAV Read-Only Virtual Drive',
-      desc: 'Mount directly in macOS Finder (Cmd+K), Windows Explorer, Infuse, Kodi, or VLC. PROPFIND is served purely from memory Cache.',
+      desc: 'Opt-in via -webdav=true. Mount directly in macOS Finder (Cmd+K), Windows Explorer, Infuse, Kodi, or VLC.',
       url: webdavUrl,
     },
     {
       id: 's3',
-      badge: 'Object API',
-      badgeClass: 'type-video',
+      badge: s3ApiOn ? 'Active · Object API' : 'Off (-s3-api=true)',
+      badgeClass: s3ApiOn ? 'type-video' : 'type-other',
       title: 'S3-Compatible Endpoint',
-      desc: 'Point AWS CLI, rclone, or a downstream Silo peer (-backend=s3) directly at this Silo instance.',
+      desc: 'Opt-in via -s3-api=true. Point AWS CLI, rclone, or a downstream Silo peer (-backend=s3) directly at this Silo instance.',
       url: s3EndpointUrl,
       snippets: [awsCliCmd],
     },

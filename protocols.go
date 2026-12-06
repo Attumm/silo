@@ -350,6 +350,10 @@ func listOPDSRest(w http.ResponseWriter, r *http.Request) {
 // ============================================================================
 
 func webdavHandler(w http.ResponseWriter, r *http.Request) {
+	if SETTINGS.Get("webdav") != "true" {
+		http.NotFound(w, r)
+		return
+	}
 	setHeader(w)
 	w.Header().Set("DAV", "1")
 	w.Header().Set("MS-Author-Via", "DAV")
@@ -490,6 +494,10 @@ type s3CommonPrefix struct {
 }
 
 func s3APIHandler(w http.ResponseWriter, r *http.Request) {
+	if SETTINGS.Get("s3-api") != "true" {
+		http.NotFound(w, r)
+		return
+	}
 	setHeader(w)
 	trimmed := strings.TrimPrefix(r.URL.Path, "/s3")
 	trimmed = strings.TrimLeft(trimmed, "/")

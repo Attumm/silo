@@ -80,6 +80,9 @@ func localIPForPeer(peerIP net.IP) string {
 
 // setDLNAStreamHeaders adds DLNA byte-range & transferMode headers expected by Samsung, LG, and Sony Smart TVs.
 func setDLNAStreamHeaders(w http.ResponseWriter, r *http.Request, ct string) {
+	if SETTINGS.Get("dlna") != "true" {
+		return
+	}
 	isMedia := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/")
 	isImage := strings.HasPrefix(ct, "image/")
 	if r.Header.Get("getcontentFeatures.dlna.org") == "1" || isMedia || isImage {
@@ -272,6 +275,10 @@ func sendSSDPNotify(nts, udn, port string) {
 // ============================================================================
 
 func dlnaHandler(w http.ResponseWriter, r *http.Request) {
+	if SETTINGS.Get("dlna") != "true" {
+		http.NotFound(w, r)
+		return
+	}
 	setHeader(w)
 	switch r.URL.Path {
 	case "/dlna/device.xml", "/dlna", "/dlna/":

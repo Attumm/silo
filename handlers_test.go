@@ -20,6 +20,10 @@ func setupTestServer(t *testing.T) (*http.ServeMux, string) {
 	SETTINGS.Set("readonly", "false", "test readonly")
 	SETTINGS.Set("inbox", "false", "test inbox")
 	SETTINGS.Set("remux", "false", "test remux")
+	SETTINGS.Set("dlna", "false", "test dlna")
+	SETTINGS.Set("subsonic", "false", "test subsonic")
+	SETTINGS.Set("webdav", "false", "test webdav")
+	SETTINGS.Set("s3-api", "false", "test s3-api")
 	SETTINGS.Set("apikey", "not-set", "test apikey")
 	SETTINGS.Set("cors", "not-set", "test cors")
 	ActiveStorage = &LocalStorage{Base: dir}
@@ -157,7 +161,8 @@ func TestPercentFilenameRangeAndShadowMeta(t *testing.T) {
 		t.Fatalf("unexpected vtt response: %d %q", rec.Code, rec.Body.String())
 	}
 
-	// VLC M3U8, XSPF (with <vlc:node> and sub-file), Single VLC, RSS, OPDS, and WebDAV
+	// VLC M3U8, XSPF (with <vlc:node> and sub-file), Single VLC, RSS, OPDS, and opt-in WebDAV
+	SETTINGS.Set("webdav", "true", "enable webdav for test")
 	for _, tc := range []struct {
 		method string
 		url    string
@@ -217,6 +222,7 @@ func TestInboxAllowsDropboxWhileReadOnly(t *testing.T) {
 func TestBidirectionalS3AndReadThroughCacheLayer(t *testing.T) {
 	// 1. Populate Silo and snapshot its outbound /s3/ responses (ListObjectsV2 + GetObject)
 	upMux, upDir := setupTestServer(t)
+	SETTINGS.Set("s3-api", "true", "enable s3-api for test")
 	os.MkdirAll(filepath.Join(upDir, "docs"), 0o755)
 	os.WriteFile(filepath.Join(upDir, "docs", "guide.txt"), []byte("cached from upstream s3"), 0o644)
 	syncOnce(context.Background())
@@ -342,6 +348,17 @@ func TestHealthAndEmbeddedFrontend(t *testing.T) {
 
 func TestDLNASmartTVBrowseSubtitlesAndHeaders(t *testing.T) {
 	mux, dir := setupTestServer(t)
+
+	// Verify opt-in protocol surfaces are 404 disabled by default
+	for _, disabledPath := range []string{"/dlna/device.xml", "/rest/ping.view", "/webdav/", "/s3/"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, disabledPath, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("expected %s disabled (404) by default, got %d", disabledPath, rec.Code)
+		}
+	}
+
+	SETTINGS.Set("dlna", "true", "enable dlna for test")
 	tvDir := filepath.Join(dir, "shows")
 	os.MkdirAll(tvDir, 0o755)
 	os.WriteFile(filepath.Join(tvDir, "ep01.mkv"), []byte("matroska-video-bytes"), 0o644)
@@ -384,6 +401,7 @@ func TestDLNASmartTVBrowseSubtitlesAndHeaders(t *testing.T) {
 
 func TestOpenSubsonicMusicAPI(t *testing.T) {
 	mux, dir := setupTestServer(t)
+	SETTINGS.Set("subsonic", "true", "enable subsonic for test")
 	albDir := filepath.Join(dir, "DaftPunk", "Discovery")
 	os.MkdirAll(albDir, 0o755)
 	os.WriteFile(filepath.Join(albDir, "01_OneMoreTime.flac"), []byte("flac-audio-stream"), 0o644)

@@ -35,9 +35,12 @@ func init() {
 	SETTINGS.Set("s3-cache-dir", "not-set", "Optional local directory for Layer-2 read-through S3 object caching")
 	SETTINGS.SetInt("s3-cache-max-mb", 256, "Max object size in MB to store in Layer-2 read-through disk cache")
 
-	// Native TLS & LAN Discovery settings
-	SETTINGS.Set("dlna", "true", "Enable DLNA/UPnP MediaServer & SSDP LAN discovery for Smart TVs (true/false)")
+	// Opt-in Protocol Surfaces & Native TLS settings (disabled by default to minimize attack surface)
+	SETTINGS.Set("dlna", "false", "Enable DLNA/UPnP MediaServer & SSDP LAN discovery for Smart TVs (true/false)")
 	SETTINGS.Set("dlna-name", "not-set", "Friendly name shown on Smart TVs and UPnP/DLNA players")
+	SETTINGS.Set("subsonic", "false", "Enable OpenSubsonic /rest/* music server API (true/false)")
+	SETTINGS.Set("webdav", "false", "Enable read-only /webdav/ virtual mount (true/false)")
+	SETTINGS.Set("s3-api", "false", "Enable outbound /s3/ S3-compatible endpoint (true/false)")
 	SETTINGS.Set("tls-cert", "not-set", "Path to TLS certificate PEM file")
 	SETTINGS.Set("tls-key", "not-set", "Path to TLS private key PEM file")
 }

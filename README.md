@@ -58,8 +58,11 @@ All settings can be configured via environment variables and overridden via comm
 | `-s3-cache-max-mb` / `s3-cache-max-mb` | `256` | Maximum file size (MB) cached in `-s3-cache-dir` |
 | `-tls-cert` / `tls-cert` | `not-set` | Path to TLS certificate PEM file |
 | `-tls-key` / `tls-key` | `not-set` | Path to TLS private key PEM file |
-| `-dlna` / `dlna` | `true` | Enable DLNA/UPnP MediaServer & SSDP multicast (`239.255.255.250:1900`) |
+| `-dlna` / `dlna` | `false` | Opt-in: enable DLNA/UPnP MediaServer & SSDP multicast (`239.255.255.250:1900`) |
 | `-dlna-name` / `dlna-name` | `Silo (<host>)` | Friendly server name displayed on Smart TVs and UPnP clients |
+| `-subsonic` / `subsonic` | `false` | Opt-in: enable OpenSubsonic `/rest/*` music server API |
+| `-webdav` / `webdav` | `false` | Opt-in: enable read-only `/webdav/` virtual mount |
+| `-s3-api` / `s3-api` | `false` | Opt-in: enable outbound `/s3/` S3-compatible endpoint |
 
 **Example (Environment Variables + Flag Override):**
 ```bash
@@ -248,11 +251,13 @@ rclone lsf --http-url "http://127.0.0.1:8000/items" :http:
 
 ---
 
-### 13. Read-Only WebDAV Virtual Mount (`/webdav/`)
-Serves `OPTIONS`, `PROPFIND` (`Depth: 0` and `Depth: 1` answered 100% from in-memory `Cache` with zero disk/S3 scans), and byte-range `GET`/`HEAD` streams. Mounts natively in **Infuse, Kodi, VLC, macOS Finder, Windows Explorer, and iOS/Android `Files`**.
+### 13. Read-Only WebDAV Virtual Mount (`/webdav/`, `-webdav=true`)
+When enabled via `-webdav=true`, serves `OPTIONS`, `PROPFIND` (`Depth: 0` and `Depth: 1` answered 100% from in-memory `Cache` with zero disk/S3 scans), and byte-range `GET`/`HEAD` streams. Mounts natively in **Infuse, Kodi, VLC, macOS Finder, Windows Explorer, and iOS/Android `Files`**.
 
 **Example:**
 ```bash
+# Start silo with WebDAV enabled
+./silo -base ./files -webdav true
 # Test WebDAV directory listing via curl PROPFIND
 curl -i -X PROPFIND -H "Depth: 1" "http://127.0.0.1:8000/webdav/"
 
@@ -310,11 +315,13 @@ curl -I "http://127.0.0.1:8000/remux/%2Fmovies%2Farchive.mkv"
 
 ---
 
-### 17. S3-Compatible Outbound API (`/s3/`) & Tiered `silo`-to-`silo` Caching
-`/s3/` exposes `silo` itself as a path-style S3 endpoint (`ListObjectsV2` served directly from in-memory `Cache`, plus `GET`, `HEAD`, `PUT`, and `DELETE` on `/s3/silo/<key>`). Because `silo` both speaks S3 inbound and serves S3 outbound, a downstream edge `silo` can mount an upstream `silo` for **tiered LAN/edge caching**.
+### 17. S3-Compatible Outbound API (`/s3/`, `-s3-api=true`) & Tiered `silo`-to-`silo` Caching
+When enabled via `-s3-api=true`, `/s3/` exposes `silo` itself as a path-style S3 endpoint (`ListObjectsV2` served directly from in-memory `Cache`, plus `GET`, `HEAD`, `PUT`, and `DELETE` on `/s3/<bucket>/<key>`). Because `silo` both speaks S3 inbound and serves S3 outbound, a downstream edge `silo` can mount an upstream `silo` for **tiered LAN/edge caching**.
 
 **Example (AWS CLI / `rclone`):**
 ```bash
+# Start silo with outbound S3 API enabled
+./silo -base ./files -s3-api true
 # List Silo's in-memory index using AWS CLI (no credentials needed when -apikey is unset)
 aws --no-sign-request --endpoint-url http://127.0.0.1:8000/s3 s3 ls s3://silo/ --recursive
 
@@ -324,8 +331,8 @@ aws --no-sign-request --endpoint-url http://127.0.0.1:8000/s3 s3 cp s3://silo/mo
 
 **Example (Tiered `silo`-to-`silo` Edge Cache):**
 ```bash
-# Upstream origin node (port 8000)
-./silo -base /mnt/nas/library -host 0.0.0.0:8000
+# Upstream origin node (port 8000) with outbound S3 enabled
+./silo -base /mnt/nas/library -host 0.0.0.0:8000 -s3-api true
 
 # Downstream edge cache node (port 8001) indexing upstream via /s3 and caching hot files on SSD
 ./silo \
@@ -370,8 +377,8 @@ http://127.0.0.1:8000/modern/?dirs=movies&dirs=scifi&open=%2Fdetail%2F%252Fmovie
 
 ---
 
-### 20. DLNA / UPnP MediaServer for Smart TVs (`/dlna/`, SSDP `239.255.255.250:1900`)
-When `-dlna=true` (enabled by default), `silo` announces itself over LAN multicast (`SSDP` `M-SEARCH` responder + periodic `NOTIFY ssdp:alive`) as a **DLNA DMS-1.50 MediaServer** and serves `ContentDirectory:1` & `ConnectionManager:1` SOAP actions directly from in-memory `Cache`:
+### 20. DLNA / UPnP MediaServer for Smart TVs (`/dlna/`, `-dlna=true`)
+When enabled via `-dlna=true`, `silo` announces itself over LAN multicast (`SSDP` `M-SEARCH` responder + periodic `NOTIFY ssdp:alive` on `239.255.255.250:1900`) as a **DLNA DMS-1.50 MediaServer** and serves `ContentDirectory:1` & `ConnectionManager:1` SOAP actions directly from in-memory `Cache`:
 - **Zero-config Smart TV discovery**: Automatically appears in the Sources / Media Player menu on **LG webOS, Samsung Tizen, Sony Bravia / Google TV, Roku Media Player, Infuse, Kodi, and VLC ("Universal Plug'n'Play")**.
 - **TV Seeking & External Subtitles**: Sends `contentFeatures.dlna.org` (`DLNA.ORG_OP=01` byte-range flag) and `transferMode.dlna.org: Streaming` on `/content/`, and attaches paired `.srt` subtitles in DIDL-Lite XML via both `<sec:CaptionInfoEx>` (Samsung TVs) and `<res protocolInfo="http-get:*:text/srt:*">` (LG, Sony, VLC).
 
@@ -392,12 +399,13 @@ curl -s -X POST "http://127.0.0.1:8000/dlna/control/contentdirectory" \
 
 ---
 
-### 21. OpenSubsonic Music Server API (`/rest/*`)
-Exposes `silo`'s audio library over the **Subsonic / OpenSubsonic (`1.16.1`)** protocol in both XML and JSON (`?f=json` / `?f=jsonp`), backed 100% by `Cache` + `ShadowMeta` + automatic folder cover-art detection (`cover.jpg`, `folder.jpg`, `front.jpg`). Works natively with **Symfonium, Feishin, Supersonic, Amperfy, DSub, and Play:Sub** (supporting password, `enc:` hex, token+salt `t`/`s`, or API key auth when `-apikey` is set).
+### 21. OpenSubsonic Music Server API (`/rest/*`, `-subsonic=true`)
+When enabled via `-subsonic=true`, exposes `silo`'s audio library over the **Subsonic / OpenSubsonic (`1.16.1`)** protocol in both XML and JSON (`?f=json` / `?f=jsonp`), backed 100% by `Cache` + `ShadowMeta` + automatic folder cover-art detection (`cover.jpg`, `folder.jpg`, `front.jpg`). Works natively with **Symfonium, Feishin, Supersonic, Amperfy, DSub, and Play:Sub** (supporting password, `enc:` hex, token+salt `t`/`s`, or API key auth when `-apikey` is set).
 
 **Example:**
 ```bash
-# Configure your music app with Server URL: http://127.0.0.1:8000
+# Start silo with OpenSubsonic enabled, then configure your music app with Server URL: http://127.0.0.1:8000
+./silo -base /srv/music -subsonic true
 
 # Verify OpenSubsonic server status in JSON
 curl -s "http://127.0.0.1:8000/rest/ping.view?u=silo&v=1.16.1&c=cli&f=json"

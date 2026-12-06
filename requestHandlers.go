@@ -239,7 +239,9 @@ func healthRest(w http.ResponseWriter, r *http.Request) {
 		"remux":     SETTINGS.Get("remux") == "true" && hasFFmpeg(),
 		"dlna":      SETTINGS.Get("dlna") == "true",
 		"dlnaName":  dlnaFriendlyName(),
-		"subsonic":  true,
+		"subsonic":  SETTINGS.Get("subsonic") == "true",
+		"webdav":    SETTINGS.Get("webdav") == "true",
+		"s3Api":     SETTINGS.Get("s3-api") == "true",
 	})
 }
 

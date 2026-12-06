@@ -296,6 +296,10 @@ func writeSubsonicErr(w http.ResponseWriter, r *http.Request, code int, msg stri
 // ============================================================================
 
 func subsonicHandler(w http.ResponseWriter, r *http.Request) {
+	if SETTINGS.Get("subsonic") != "true" {
+		http.NotFound(w, r)
+		return
+	}
 	setHeader(w)
 	_ = r.ParseForm()
 
