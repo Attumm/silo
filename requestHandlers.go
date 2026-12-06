@@ -80,6 +80,31 @@ func decodeRouteKey(r *http.Request, prefix string) (string, error) {
 	return "/" + strings.TrimLeft(unescaped, "/"), nil
 }
 
+func resolveOverrideContentType(asParam, fallback string) string {
+	as := strings.TrimSpace(strings.ToLower(asParam))
+	switch as {
+	case "":
+		return fallback
+	case "video":
+		return "video/mp4"
+	case "audio":
+		return "audio/mpeg"
+	case "image", "img":
+		return "image/jpeg"
+	case "text", "txt":
+		return "text/plain; charset=utf-8"
+	case "vtt":
+		return "text/vtt; charset=utf-8"
+	case "pdf":
+		return "application/pdf"
+	default:
+		if strings.Contains(as, "/") && !strings.ContainsAny(as, "\r\n") {
+			return as
+		}
+		return fallback
+	}
+}
+
 func serveFileFromStorage(w http.ResponseWriter, r *http.Request, file *File) {
 	if ActiveStorage == nil {
 		ActiveStorage = initStorage()
@@ -91,9 +116,19 @@ func serveFileFromStorage(w http.ResponseWriter, r *http.Request, file *File) {
 	}
 	defer rsc.Close()
 
-	if file.ContentType != "" {
-		w.Header().Set("Content-Type", file.ContentType)
+	asParam := r.URL.Query().Get("as")
+	ct := resolveOverrideContentType(asParam, file.ContentType)
+	if strings.EqualFold(asParam, "vtt") && strings.HasSuffix(strings.ToLower(file.Name), ".srt") {
+		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(convertSRTToVTT(rsc)))
+		return
 	}
+
+	if ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	setDLNAStreamHeaders(w, r, ct)
 	http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), rsc)
 }
 
@@ -202,6 +237,9 @@ func healthRest(w http.ResponseWriter, r *http.Request) {
 		"readonly":  SETTINGS.Get("readonly") == "true",
 		"inbox":     SETTINGS.Get("inbox") == "true",
 		"remux":     SETTINGS.Get("remux") == "true" && hasFFmpeg(),
+		"dlna":      SETTINGS.Get("dlna") == "true",
+		"dlnaName":  dlnaFriendlyName(),
+		"subsonic":  true,
 	})
 }
 
@@ -503,20 +541,27 @@ func webHandler() http.Handler {
 	})
 }
 
-// itemsView serves clean semantic Autoindex HTML (compatible with rclone http, wget -r, curl, Kodi, VLC)
+// itemsView serves clean single-anchor Apache/Nginx-style Autoindex HTML
+// (compatible with rclone :http:, wget -r, curl, Kodi HTTP sources, and VLC).
 func itemsView(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
 	listItems := handleParameters(w, r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 
 	var b strings.Builder
-	b.WriteString("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Index of Silo</title></head><body>\n<h1>Index of Silo</h1>\n<ul>\n")
+	b.WriteString("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Index of /</title></head><body>\n<h1>Index of /</h1>\n<ul>\n")
 	for _, item := range listItems {
+		name := template.HTMLEscapeString(item.Name)
 		if item.IsDir {
+			q := url.Values{}
+			for _, d := range item.Directories {
+				q.Add("dirs", d)
+			}
+			q.Add("dirs", item.Name)
+			b.WriteString(fmt.Sprintf("  <li><a href=\"/items?%s\">%s/</a></li>\n", q.Encode(), name))
 			continue
 		}
-		name := template.HTMLEscapeString(item.Name)
-		b.WriteString(fmt.Sprintf("  <li><a href=\"%s\">%s</a> (<a href=\"%s\">view</a>)</li>\n", item.ContentURL, name, item.ViewURL))
+		b.WriteString(fmt.Sprintf("  <li><a href=\"%s\">%s</a></li>\n", item.ContentURL, name))
 	}
 	b.WriteString("</ul>\n</body></html>\n")
 	w.WriteHeader(http.StatusOK)

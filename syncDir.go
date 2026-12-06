@@ -47,7 +47,7 @@ func syncOnce(ctx context.Context) {
 	for file := range fileChan {
 		filePath := file.relativePath()
 		cachedFile, found := Cache.Get(filePath)
-		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || !reflect.DeepEqual(cachedFile.Meta, file.Meta) {
+		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) {
 			updateCache = true
 			if !file.IsDir && file.ContentType == "" {
 				file.SetContentType()

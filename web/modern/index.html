@@ -114,6 +114,8 @@
           <button type="button" class="proto-pill proto-vlc" data-open-proto="xspf" title="VLC Native XSPF Tree Playlist">
             <span class="proto-dot"></span>VLC .xspf
           </button>
+          <button type="button" class="proto-pill" data-open-proto="dlna" title="DLNA / UPnP Smart TV MediaServer">DLNA TV</button>
+          <button type="button" class="proto-pill" data-open-proto="subsonic" title="OpenSubsonic Music Server API">Subsonic</button>
           <button type="button" class="proto-pill" data-open-proto="m3u" title="M3U8 Stream Playlist">M3U8</button>
           <button type="button" class="proto-pill" data-open-proto="rss" title="Podcast &amp; Media RSS 2.0">RSS 2.0</button>
           <button type="button" class="proto-pill" data-open-proto="opds" title="OPDS 1.2 Book &amp; Comic Catalog">OPDS</button>
@@ -134,6 +136,7 @@
           <div class="telemetry-badges">
             <span id="backendBadge" class="sys-badge sys-badge-backend" title="Active storage engine">Local FS</span>
             <span id="accessModeBadge" class="sys-badge sys-badge-mode" title="Write access policy">Read/Write</span>
+            <span id="dlnaBadge" class="sys-badge sys-badge-mode" title="DLNA / UPnP Smart TV LAN discovery active">DLNA TV</span>
             <span id="inboxBadge" class="sys-badge sys-badge-inbox" hidden title="Write-only /inbox/ dropbox active">Inbox Active</span>
             <span id="remuxBadge" class="sys-badge sys-badge-muted" title="FFmpeg live container remuxing status">FFmpeg Off</span>
           </div>
@@ -390,11 +393,11 @@
       <div id="previewStage" class="preview-stage"></div>
 
       <aside class="preview-sidebar">
-        <!-- Shadow Metadata Section (.silo.json / S3 x-amz-meta-*) -->
+        <!-- Shadow Metadata Section (.meta.json / S3) -->
         <div id="previewShadowSection" class="shadow-meta-box" hidden>
           <div class="meta-heading-row">
             <h3 class="meta-heading">Shadow Metadata</h3>
-            <span class="meta-source-pill">.silo.json / S3</span>
+            <span class="meta-source-pill">.meta.json / S3</span>
           </div>
           <div id="previewShadowContent" class="shadow-meta-content"></div>
         </div>

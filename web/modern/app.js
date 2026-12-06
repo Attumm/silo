@@ -1038,17 +1038,21 @@ function renderPreviewStage(mode) {
   });
 
   const contentUrl = file.ContentURL;
+  const ctLower = (file.ContentType || '').toLowerCase();
+  const withTypeOverride = (targetKind, prefix) =>
+    ctLower.startsWith(prefix) ? contentUrl : `${contentUrl}?as=${targetKind}`;
+
   const remuxUrl = contentUrl.replace(/^\/content\//, '/remux/');
   const trackTag = file.SubtitleURL
     ? `<track kind="subtitles" label="Subtitles" src="${escapeHtml(file.SubtitleURL)}" default>`
     : '';
 
   if (mode === 'video' || mode === 'remux') {
-    const src = mode === 'remux' ? remuxUrl : contentUrl;
+    const src = mode === 'remux' ? remuxUrl : withTypeOverride('video', 'video/');
     const caption =
       mode === 'remux'
         ? `Streaming fragmented MP4 via live FFmpeg remux (${remuxUrl})`
-        : `Direct HTTP Range stream (${contentUrl})`;
+        : `HTTP Range stream (${src})`;
     els.previewStage.innerHTML = `
       <video controls autoplay playsinline src="${escapeHtml(src)}">${trackTag}</video>
       <div class="preview-stage-caption">${escapeHtml(caption)}</div>`;
@@ -1056,23 +1060,26 @@ function renderPreviewStage(mode) {
   }
 
   if (mode === 'image') {
-    els.previewStage.innerHTML = `<img src="${escapeHtml(contentUrl)}" alt="${escapeHtml(file.Name)}" />`;
+    const src = withTypeOverride('image', 'image/');
+    els.previewStage.innerHTML = `<img src="${escapeHtml(src)}" alt="${escapeHtml(file.Name)}" />`;
     return;
   }
 
   if (mode === 'audio') {
+    const src = withTypeOverride('audio', 'audio/');
     els.previewStage.innerHTML = `
       <div class="card-icon-wrap type-audio" style="margin-bottom:1rem;">${fileIconSvg('audio')}</div>
-      <audio controls autoplay src="${escapeHtml(contentUrl)}"></audio>
+      <audio controls autoplay src="${escapeHtml(src)}"></audio>
       <div class="preview-stage-caption">${escapeHtml(file.Name)}</div>`;
     return;
   }
 
   if (mode === 'text') {
+    const src = withTypeOverride('text', 'text/');
     els.previewStage.innerHTML = `<pre class="preview-text">Loading first 64 KB via HTTP Range…</pre>`;
     const controller = new AbortController();
     state.textAbortController = controller;
-    fetch(contentUrl, {
+    fetch(src, {
       headers: { Range: 'bytes=0-65535' },
       signal: controller.signal,
     })
@@ -1249,6 +1256,26 @@ function openProtocolsModal(highlightId = '') {
     <span>100% Zero-Index Memory Cache</span>`;
 
   const cards = [
+    {
+      id: 'dlna',
+      badge: 'Smart TVs · UPnP',
+      badgeClass: 'type-video',
+      title: 'DLNA / UPnP MediaServer (DMS-1.50)',
+      desc: 'Auto-discovered on LAN by LG webOS, Samsung Tizen, Sony Bravia, Roku, and VLC via SSDP (239.255.255.250:1900) with Samsung/LG subtitle & byte-range headers.',
+      url: `${origin}/dlna/device.xml`,
+      actionLabel: 'Device XML',
+      actionHref: `${origin}/dlna/device.xml`,
+    },
+    {
+      id: 'subsonic',
+      badge: 'Music Players',
+      badgeClass: 'type-audio',
+      title: 'OpenSubsonic Music Server API (/rest/)',
+      desc: 'Enter this server root URL in Symfonium, Feishin, Supersonic, Amperfy, DSub, or Play:Sub to browse artists/albums and stream audio from Cache.',
+      url: origin,
+      actionLabel: 'Test Ping JSON',
+      actionHref: `${origin}/rest/ping.view?v=1.16.1&c=silo&f=json`,
+    },
     {
       id: 'xspf',
       badge: 'VLC Tree + Subtitles',

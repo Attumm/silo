@@ -465,15 +465,16 @@ func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
 // ============================================================================
 
 type s3ListOut struct {
-	XMLName        xml.Name         `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListBucketResult"`
-	Name           string           `xml:"Name"`
-	Prefix         string           `xml:"Prefix"`
-	Delimiter      string           `xml:"Delimiter,omitempty"`
-	KeyCount       int              `xml:"KeyCount"`
-	MaxKeys        int              `xml:"MaxKeys"`
-	IsTruncated    bool             `xml:"IsTruncated"`
-	Contents       []s3OutObject    `xml:"Contents"`
-	CommonPrefixes []s3CommonPrefix `xml:"CommonPrefixes,omitempty"`
+	XMLName               xml.Name         `xml:"http://s3.amazonaws.com/doc/2006-03-01/ ListBucketResult"`
+	Name                  string           `xml:"Name"`
+	Prefix                string           `xml:"Prefix"`
+	Delimiter             string           `xml:"Delimiter,omitempty"`
+	KeyCount              int              `xml:"KeyCount"`
+	MaxKeys               int              `xml:"MaxKeys"`
+	IsTruncated           bool             `xml:"IsTruncated"`
+	NextContinuationToken string           `xml:"NextContinuationToken,omitempty"`
+	Contents              []s3OutObject    `xml:"Contents"`
+	CommonPrefixes        []s3CommonPrefix `xml:"CommonPrefixes,omitempty"`
 }
 
 type s3OutObject struct {
@@ -493,14 +494,23 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/s3")
 	trimmed = strings.TrimLeft(trimmed, "/")
 
-	// Optional bucket segment: /s3 or /s3/<bucket> vs /s3/<bucket>/<key...>
-	// Support both bucket="silo" (/s3/silo/...) and bucketless (/s3/...) seamlessly!
+	// Support path-style /s3/<bucket> and /s3/<bucket>/<key...>, as well as bucketless /s3/<key...>
 	key := trimmed
 	bucketName := "silo"
-	if key == "silo" {
-		key = ""
-	} else if strings.HasPrefix(key, "silo/") {
-		key = strings.TrimPrefix(key, "silo/")
+	if key != "" {
+		if slash := strings.IndexByte(key, '/'); slash < 0 {
+			if _, isFile := Cache.Get("/" + key); !isFile {
+				bucketName = key
+				key = ""
+			}
+		} else {
+			firstSeg := key[:slash]
+			rest := key[slash+1:]
+			if _, isFullFile := Cache.Get("/" + key); !isFullFile {
+				bucketName = firstSeg
+				key = rest
+			}
+		}
 	}
 
 	if key == "" && r.Method == http.MethodGet {
@@ -610,8 +620,14 @@ func handleS3ListObjects(w http.ResponseWriter, r *http.Request, bucket string) 
 	Cache.Mu.RUnlock()
 
 	sort.Slice(contents, func(i, j int) bool { return contents[i].Key < contents[j].Key })
+	if tok := q.Get("continuation-token"); tok != "" {
+		idx := sort.Search(len(contents), func(i int) bool { return contents[i].Key > tok })
+		contents = contents[idx:]
+	}
 	truncated := false
+	nextToken := ""
 	if len(contents) > maxKeys {
+		nextToken = contents[maxKeys-1].Key
 		contents = contents[:maxKeys]
 		truncated = true
 	}
@@ -623,14 +639,15 @@ func handleS3ListObjects(w http.ResponseWriter, r *http.Request, bucket string) 
 	sort.Slice(prefixes, func(i, j int) bool { return prefixes[i].Prefix < prefixes[j].Prefix })
 
 	resp := s3ListOut{
-		Name:           bucket,
-		Prefix:         prefix,
-		Delimiter:      delimiter,
-		KeyCount:       len(contents) + len(prefixes),
-		MaxKeys:        maxKeys,
-		IsTruncated:    truncated,
-		Contents:       contents,
-		CommonPrefixes: prefixes,
+		Name:                  bucket,
+		Prefix:                prefix,
+		Delimiter:             delimiter,
+		KeyCount:              len(contents) + len(prefixes),
+		MaxKeys:               maxKeys,
+		IsTruncated:           truncated,
+		NextContinuationToken: nextToken,
+		Contents:              contents,
+		CommonPrefixes:        prefixes,
 	}
 
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")

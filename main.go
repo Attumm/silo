@@ -35,7 +35,9 @@ func init() {
 	SETTINGS.Set("s3-cache-dir", "not-set", "Optional local directory for Layer-2 read-through S3 object caching")
 	SETTINGS.SetInt("s3-cache-max-mb", 256, "Max object size in MB to store in Layer-2 read-through disk cache")
 
-	// Native TLS settings
+	// Native TLS & LAN Discovery settings
+	SETTINGS.Set("dlna", "true", "Enable DLNA/UPnP MediaServer & SSDP LAN discovery for Smart TVs (true/false)")
+	SETTINGS.Set("dlna-name", "not-set", "Friendly name shown on Smart TVs and UPnP/DLNA players")
 	SETTINGS.Set("tls-cert", "not-set", "Path to TLS certificate PEM file")
 	SETTINGS.Set("tls-key", "not-set", "Path to TLS private key PEM file")
 }
@@ -68,11 +70,15 @@ func newRouter() *http.ServeMux {
 	mux.HandleFunc("/api/files/group", listGroupedRest)
 	mux.HandleFunc("/api/files", listRest)
 
-	// WebDAV Virtual Mount & Outbound S3-Compatible API over Cache
+	// WebDAV, Outbound S3, DLNA/UPnP (Smart TVs), and OpenSubsonic (/rest/*)
 	mux.HandleFunc("/webdav/", webdavHandler)
 	mux.HandleFunc("/webdav", webdavHandler)
 	mux.HandleFunc("/s3/", s3APIHandler)
 	mux.HandleFunc("/s3", s3APIHandler)
+	mux.HandleFunc("/dlna/", dlnaHandler)
+	mux.HandleFunc("/dlna", dlnaHandler)
+	mux.HandleFunc("/rest/", subsonicHandler)
+	mux.HandleFunc("/rest", subsonicHandler)
 
 	// HTML Autoindex & Legacy Views
 	mux.HandleFunc("/legacy/", func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +113,7 @@ func main() {
 	defer stop()
 
 	go syncFiles(ctx)
+	go startDLNASSDP(ctx)
 
 	srv := &http.Server{
 		Addr:              SETTINGS.Get("host"),

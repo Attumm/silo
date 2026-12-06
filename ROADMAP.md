@@ -39,6 +39,6 @@
 - [x] **Native TLS** (`-tls-cert` / `-tls-key`)
 
 ### Phase 4: LAN Discovery, Specialized Audio & Multi-Node Redundancy
-- [ ] **DLNA / UPnP MediaServer** (`SSDP` + `ContentDirectory` over `Cache`)
-- [ ] **OpenSubsonic API** for dedicated music clients (`Symfonium`, `Supersonic`, `Feishin`)
+- [x] **DLNA / UPnP MediaServer** (`SSDP` + `ContentDirectory` & `ConnectionManager` SOAP/DIDL-Lite over `Cache` for Smart TVs)
+- [x] **OpenSubsonic API** (`/rest/*` XML & JSON over `Cache` for dedicated music clients: `Symfonium`, `Supersonic`, `Feishin`)
 - [ ] **Multi-Peer Federation & Data Redundancy** (configurable replication factor & checksum verification across peers)

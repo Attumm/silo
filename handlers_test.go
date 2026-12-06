@@ -339,3 +339,115 @@ func TestHealthAndEmbeddedFrontend(t *testing.T) {
 		}
 	}
 }
+
+func TestDLNASmartTVBrowseSubtitlesAndHeaders(t *testing.T) {
+	mux, dir := setupTestServer(t)
+	tvDir := filepath.Join(dir, "shows")
+	os.MkdirAll(tvDir, 0o755)
+	os.WriteFile(filepath.Join(tvDir, "ep01.mkv"), []byte("matroska-video-bytes"), 0o644)
+	os.WriteFile(filepath.Join(tvDir, "ep01.srt"), []byte("1\n00:00:01,000 --> 00:00:02,000\nHi TV!\n"), 0o644)
+	syncOnce(context.Background())
+
+	// 1. Device descriptor & SCPDs
+	for _, u := range []string{"/dlna/device.xml", "/dlna/scpd/contentdirectory.xml", "/dlna/scpd/connectionmanager.xml"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d", u, rec.Code)
+		}
+	}
+
+	// 2. SOAP Browse inside dir:/shows — verify videoItem + Samsung CaptionInfoEx + LG/VLC text/srt res
+	soapBrowse := `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><ObjectID>dir:/shows</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>50</RequestedCount></u:Browse></s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/contentdirectory", strings.NewReader(soapBrowse))
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"`)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "object.item.videoItem") || !strings.Contains(body, "CaptionInfoEx") || !strings.Contains(body, "text/srt") {
+		t.Fatalf("unexpected DLNA SOAP Browse response: %d\n%s", rec.Code, body)
+	}
+
+	// 3. Verify DLNA byte-range streaming headers on /content/
+	f, _ := Cache.Get("/shows/ep01.mkv")
+	headReq := httptest.NewRequest(http.MethodHead, f.ListFile().ContentURL, nil)
+	headReq.Header.Set("getcontentFeatures.dlna.org", "1")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, headReq)
+	if !strings.Contains(rec.Header().Get("contentFeatures.dlna.org"), "DLNA.ORG_OP=01") {
+		t.Fatalf("missing DLNA.ORG_OP=01 header: %v", rec.Header())
+	}
+	if rec.Header().Get("transferMode.dlna.org") != "Streaming" {
+		t.Fatalf("transferMode.dlna.org = %q, want Streaming", rec.Header().Get("transferMode.dlna.org"))
+	}
+}
+
+func TestOpenSubsonicMusicAPI(t *testing.T) {
+	mux, dir := setupTestServer(t)
+	albDir := filepath.Join(dir, "DaftPunk", "Discovery")
+	os.MkdirAll(albDir, 0o755)
+	os.WriteFile(filepath.Join(albDir, "01_OneMoreTime.flac"), []byte("flac-audio-stream"), 0o644)
+	os.WriteFile(filepath.Join(albDir, "cover.jpg"), []byte("jpeg-bytes"), 0o644)
+	syncOnce(context.Background())
+
+	// 1. JSON ping & OpenSubsonic flag
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/ping.view?u=silo&v=1.16.1&c=test&f=json", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"openSubsonic":true`) {
+		t.Fatalf("subsonic ping failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. getAlbumList2 + search3
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/getAlbumList2.view?type=newest&f=json", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Discovery") {
+		t.Fatalf("getAlbumList2 failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/search3.view?query=OneMoreTime&f=json", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "01_OneMoreTime") {
+		t.Fatalf("search3 failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. stream & getCoverArt
+	songID := subsonicEncodeID("/DaftPunk/Discovery/01_OneMoreTime.flac")
+	albID := subsonicEncodeID("/DaftPunk/Discovery")
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/stream?id="+songID, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "flac-audio-stream" {
+		t.Fatalf("subsonic stream failed: %d %q", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/getCoverArt?id="+albID, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "jpeg-bytes" {
+		t.Fatalf("subsonic getCoverArt failed: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestOnTheFlyTypeOverrideAndAutoindex(t *testing.T) {
+	mux, dir := setupTestServer(t)
+	os.WriteFile(filepath.Join(dir, "mystery_blob"), []byte("raw-video-bytes"), 0o644)
+	syncOnce(context.Background())
+
+	f, ok := Cache.Get("/mystery_blob")
+	if !ok {
+		t.Fatal("expected /mystery_blob in Cache")
+	}
+
+	// Default Content-Type vs ?as=video override
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, f.ListFile().ContentURL+"?as=video", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "video/mp4" {
+		t.Fatalf("expected Content-Type video/mp4 with ?as=video, got %q", rec.Header().Get("Content-Type"))
+	}
+
+	// Clean single-anchor Autoindex HTML
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/items", nil))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "(<a href=") {
+		t.Fatalf("unexpected /items output:\n%s", rec.Body.String())
+	}
+}

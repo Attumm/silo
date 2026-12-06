@@ -58,6 +58,8 @@ All settings can be configured via environment variables and overridden via comm
 | `-s3-cache-max-mb` / `s3-cache-max-mb` | `256` | Maximum file size (MB) cached in `-s3-cache-dir` |
 | `-tls-cert` / `tls-cert` | `not-set` | Path to TLS certificate PEM file |
 | `-tls-key` / `tls-key` | `not-set` | Path to TLS private key PEM file |
+| `-dlna` / `dlna` | `true` | Enable DLNA/UPnP MediaServer & SSDP multicast (`239.255.255.250:1900`) |
+| `-dlna-name` / `dlna-name` | `Silo (<host>)` | Friendly server name displayed on Smart TVs and UPnP clients |
 
 **Example (Environment Variables + Flag Override):**
 ```bash
@@ -368,5 +370,61 @@ http://127.0.0.1:8000/modern/?dirs=movies&dirs=scifi&open=%2Fdetail%2F%252Fmovie
 
 ---
 
+### 20. DLNA / UPnP MediaServer for Smart TVs (`/dlna/`, SSDP `239.255.255.250:1900`)
+When `-dlna=true` (enabled by default), `silo` announces itself over LAN multicast (`SSDP` `M-SEARCH` responder + periodic `NOTIFY ssdp:alive`) as a **DLNA DMS-1.50 MediaServer** and serves `ContentDirectory:1` & `ConnectionManager:1` SOAP actions directly from in-memory `Cache`:
+- **Zero-config Smart TV discovery**: Automatically appears in the Sources / Media Player menu on **LG webOS, Samsung Tizen, Sony Bravia / Google TV, Roku Media Player, Infuse, Kodi, and VLC ("Universal Plug'n'Play")**.
+- **TV Seeking & External Subtitles**: Sends `contentFeatures.dlna.org` (`DLNA.ORG_OP=01` byte-range flag) and `transferMode.dlna.org: Streaming` on `/content/`, and attaches paired `.srt` subtitles in DIDL-Lite XML via both `<sec:CaptionInfoEx>` (Samsung TVs) and `<res protocolInfo="http-get:*:text/srt:*">` (LG, Sony, VLC).
+
+**Example:**
+```bash
+# Run silo on LAN with a custom TV display name
+./silo -base /srv/media -host 0.0.0.0:8000 -dlna true -dlna-name "Living Room Silo"
+
+# Inspect the UPnP MediaServer root descriptor
+curl -s "http://127.0.0.1:8000/dlna/device.xml"
+
+# Query root DLNA folders via ContentDirectory SOAP Browse
+curl -s -X POST "http://127.0.0.1:8000/dlna/control/contentdirectory" \
+  -H 'Content-Type: text/xml; charset="utf-8"' \
+  -H 'SOAPAction: "urn:schemas-upnp-org:service:ContentDirectory:1#Browse"' \
+  -d '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><ObjectID>0</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag><StartingIndex>0</StartingIndex><RequestedCount>50</RequestedCount></u:Browse></s:Body></s:Envelope>'
+```
+
+---
+
+### 21. OpenSubsonic Music Server API (`/rest/*`)
+Exposes `silo`'s audio library over the **Subsonic / OpenSubsonic (`1.16.1`)** protocol in both XML and JSON (`?f=json` / `?f=jsonp`), backed 100% by `Cache` + `ShadowMeta` + automatic folder cover-art detection (`cover.jpg`, `folder.jpg`, `front.jpg`). Works natively with **Symfonium, Feishin, Supersonic, Amperfy, DSub, and Play:Sub** (supporting password, `enc:` hex, token+salt `t`/`s`, or API key auth when `-apikey` is set).
+
+**Example:**
+```bash
+# Configure your music app with Server URL: http://127.0.0.1:8000
+
+# Verify OpenSubsonic server status in JSON
+curl -s "http://127.0.0.1:8000/rest/ping.view?u=silo&v=1.16.1&c=cli&f=json"
+
+# Browse indexed artists/folders and albums
+curl -s "http://127.0.0.1:8000/rest/getIndexes.view?u=silo&v=1.16.1&c=cli&f=json"
+curl -s "http://127.0.0.1:8000/rest/getAlbumList2.view?type=newest&u=silo&v=1.16.1&c=cli&f=json"
+```
+
+---
+
+### 22. On-the-Fly Type & Format Override (`?as=`)
+Files without extensions (or raw blobs stored as `application/octet-stream`) can have their served `Content-Type` (or subtitle format) overridden on the fly via `?as=<video|audio|image|text|vtt|pdf|mime/subtype>` on `/content/<encoded-key>` — also wired automatically into the **Viewer Mode** override tabs (`Video`, `Image`, `Audio`, `Text`) inside `/modern/`.
+
+**Example:**
+```bash
+# Stream an extensionless raw blob as video/mp4 so Safari/Chrome HTML5 <video> plays it
+curl -I "http://127.0.0.1:8000/content/%2Fraw%2Fcapture_001?as=video"
+
+# Override with an explicit MIME type on the fly
+curl -I "http://127.0.0.1:8000/content/%2Fraw%2Ftrack_01?as=audio/flac"
+
+# Convert an .srt subtitle to WebVTT on the fly via ?as=vtt
+curl -s "http://127.0.0.1:8000/content/%2Fmovies%2Fclip.srt?as=vtt"
+```
+
+---
+
 ## Roadmap
-See [ROADMAP.md](./ROADMAP.md) for completed phases and upcoming milestones (automatic Let's Encrypt ACME, DLNA/UPnP LAN discovery, OpenSubsonic API, and multi-peer federated redundancy).
+See [ROADMAP.md](./ROADMAP.md) for completed phases and upcoming milestones (automatic Let's Encrypt ACME and multi-peer federated redundancy).
