@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -10,23 +11,27 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
+	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 //go:embed web/*
 var webFS embed.FS
 
-var videoTmpl = template.Must(template.New("video").Parse(`
-	<html>
-	<body>
-		<video width="320" height="240" autoplay controls>
+var videoTmpl = template.Must(template.New("video").Parse(`<!DOCTYPE html>
+<html>
+<body>
+	<video width="640" height="360" autoplay controls>
 		<source src="{{ .ContentURL }}">
-		</video>
-	</body>
-	</html>`))
+		{{ if .SubtitleURL }}<track kind="subtitles" label="Subtitles" src="{{ .SubtitleURL }}" default>{{ end }}
+	</video>
+</body>
+</html>`))
+
+var srtTimingRe = regexp.MustCompile(`(\d{2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}),(\d{3})`)
 
 func ErrorResponse(w http.ResponseWriter, reason string, httpStatus int) {
 	w.Header().Set("Content-Type", "application/json")
@@ -34,11 +39,7 @@ func ErrorResponse(w http.ResponseWriter, reason string, httpStatus int) {
 	json.NewEncoder(w).Encode(ErrorMsg{Error: "Error", Reason: reason, HTTPStatus: httpStatus})
 }
 
-func checkWriteAccess(w http.ResponseWriter, r *http.Request) bool {
-	if SETTINGS.Get("readonly") == "true" {
-		ErrorResponse(w, "Server is in read-only mode", http.StatusForbidden)
-		return false
-	}
+func checkAPIKey(w http.ResponseWriter, r *http.Request) bool {
 	apiKey := SETTINGS.Get("apikey")
 	if apiKey != "" && apiKey != "not-set" {
 		got := r.Header.Get("X-API-Key")
@@ -53,6 +54,47 @@ func checkWriteAccess(w http.ResponseWriter, r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+func checkWriteAccess(w http.ResponseWriter, r *http.Request) bool {
+	if SETTINGS.Get("readonly") == "true" {
+		ErrorResponse(w, "Server is in read-only mode", http.StatusForbidden)
+		return false
+	}
+	return checkAPIKey(w, r)
+}
+
+// decodeRouteKey extracts the encoded Cache key after prefix from r.URL.EscapedPath()
+// and unescapes it ONCE, preserving literal '%' in filenames and handling Go 1.22+ '%2F'.
+func decodeRouteKey(r *http.Request, prefix string) (string, error) {
+	escaped := r.URL.EscapedPath()
+	if escaped == "" {
+		escaped = r.URL.Path
+	}
+	trimmed := strings.TrimPrefix(escaped, prefix)
+	trimmed = strings.TrimPrefix(trimmed, "/")
+	unescaped, err := url.PathUnescape(trimmed)
+	if err != nil {
+		return "", err
+	}
+	return "/" + strings.TrimLeft(unescaped, "/"), nil
+}
+
+func serveFileFromStorage(w http.ResponseWriter, r *http.Request, file *File) {
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	rsc, err := ActiveStorage.Open(r.Context(), file)
+	if err != nil {
+		ErrorResponse(w, "File not found", http.StatusNotFound)
+		return
+	}
+	defer rsc.Close()
+
+	if file.ContentType != "" {
+		w.Header().Set("Content-Type", file.ContentType)
+	}
+	http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), rsc)
 }
 
 func handleParameters(w http.ResponseWriter, r *http.Request) []ListFile {
@@ -105,6 +147,9 @@ func handleParameters(w http.ResponseWriter, r *http.Request) []ListFile {
 		sortBy(listItems, orderby[0])
 	}
 
+	// Set Total-Items BEFORE pagination/limit slicing
+	w.Header().Set("Total-Items", strconv.Itoa(len(listItems)))
+
 	if !limitGiven && !pageGiven {
 		return listItems
 	}
@@ -151,9 +196,12 @@ func healthRest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]any{
 		"status":    "ok",
+		"backend":   SETTINGS.Get("backend"),
 		"items":     Cache.Length(),
 		"lastCycle": Cache.LastCycleSec(),
 		"readonly":  SETTINGS.Get("readonly") == "true",
+		"inbox":     SETTINGS.Get("inbox") == "true",
+		"remux":     SETTINGS.Get("remux") == "true" && hasFFmpeg(),
 	})
 }
 
@@ -161,10 +209,7 @@ func listRest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	setHeader(w)
 	items := handleParameters(w, r)
-
-	w.Header().Set("Total-Items", strconv.Itoa(len(items)))
 	w.WriteHeader(http.StatusOK)
-
 	json.NewEncoder(w).Encode(items)
 }
 
@@ -172,24 +217,12 @@ func listGroupedRest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	setHeader(w)
 	items := handleParameters(w, r)
-
-	w.Header().Set("Total-Items", strconv.Itoa(len(items)))
 	w.WriteHeader(http.StatusOK)
-
 	json.NewEncoder(w).Encode(ListFileToGrouped(items))
 }
 
-func cleanRoutePath(rawPath, prefix string) (string, error) {
-	trimmed := strings.TrimPrefix(rawPath, prefix)
-	unescaped, err := url.PathUnescape(trimmed)
-	if err != nil {
-		return "", err
-	}
-	return "/" + strings.TrimLeft(unescaped, "/"), nil
-}
-
 func detailRest(w http.ResponseWriter, r *http.Request) {
-	filename, err := cleanRoutePath(r.URL.Path, "/detail")
+	filename, err := decodeRouteKey(r, "/detail")
 	w.Header().Set("Content-Type", "application/json")
 	setHeader(w)
 	if err != nil {
@@ -207,7 +240,7 @@ func detailRest(w http.ResponseWriter, r *http.Request) {
 
 func contentRest(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
-	filename, err := cleanRoutePath(r.URL.Path, "/content")
+	filename, err := decodeRouteKey(r, "/content")
 	if err != nil {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
@@ -219,17 +252,20 @@ func contentRest(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		http.ServeFile(w, r, file.fullPath())
+		serveFileFromStorage(w, r, file)
 		return
 	case http.MethodDelete:
 		if !checkWriteAccess(w, r) {
 			return
 		}
-		if err := os.Remove(file.fullPath()); err != nil {
+		if ActiveStorage == nil {
+			ActiveStorage = initStorage()
+		}
+		if err := ActiveStorage.Delete(r.Context(), file); err != nil {
 			ErrorResponse(w, "File not found", http.StatusNotFound)
 			return
 		}
-		Cache.Delete(filename)
+		// Cache remains strictly read-only for HTTP requests; sync goroutine updates Cache.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	default:
@@ -243,7 +279,7 @@ func deleteRest(w http.ResponseWriter, r *http.Request) {
 	if !checkWriteAccess(w, r) {
 		return
 	}
-	filename, err := cleanRoutePath(r.URL.Path, "/delete")
+	filename, err := decodeRouteKey(r, "/delete")
 	if err != nil {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
@@ -253,11 +289,13 @@ func deleteRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	if err := os.Remove(file.fullPath()); err != nil {
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	if err := ActiveStorage.Delete(r.Context(), file); err != nil {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	Cache.Delete(filename)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -266,6 +304,33 @@ func uploadRest(w http.ResponseWriter, r *http.Request) {
 	if !checkWriteAccess(w, r) {
 		return
 	}
+	handleMultipartUpload(w, r, nil)
+}
+
+// inboxRest provides write-only dropbox isolation into /inbox/<sender>/
+// (enabled when -inbox=true, even if main archive is -readonly=true).
+func inboxRest(w http.ResponseWriter, r *http.Request) {
+	setHeader(w)
+	if r.Method != http.MethodPost {
+		ErrorResponse(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if SETTINGS.Get("inbox") != "true" {
+		if !checkWriteAccess(w, r) {
+			return
+		}
+	} else if !checkAPIKey(w, r) {
+		return
+	}
+	box := cleanFilename(r.URL.Query().Get("user"))
+	prefix := []string{"inbox"}
+	if box != "" {
+		prefix = append(prefix, box)
+	}
+	handleMultipartUpload(w, r, prefix)
+}
+
+func handleMultipartUpload(w http.ResponseWriter, r *http.Request, forcedPrefix []string) {
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		ErrorResponse(w, "Unable to handle Multipart form", http.StatusBadRequest)
 		return
@@ -277,68 +342,33 @@ func uploadRest(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	dirs := []string{}
-	if val, ok := r.PostForm["dirs[]"]; ok {
-		dirs = val
-	} else if dir := strings.TrimSpace(r.PostForm.Get("dir")); dir != "" {
-		dirs = []string{dir}
+	dirs := append([]string{}, forcedPrefix...)
+	if len(forcedPrefix) == 0 {
+		if val, ok := r.PostForm["dirs[]"]; ok {
+			dirs = append(dirs, val...)
+		} else if dir := strings.TrimSpace(r.PostForm.Get("dir")); dir != "" {
+			dirs = append(dirs, dir)
+		}
 	}
 
 	clFilename := cleanFilename(handler.Filename)
-	fp, err := safeJoinBase(SETTINGS.Get("base"), dirs, clFilename)
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	relKey, dirOut, err := ActiveStorage.Put(r.Context(), dirs, clFilename, file)
 	if err != nil {
 		ErrorResponse(w, "Invalid filename or directory", http.StatusBadRequest)
 		return
 	}
 
-	if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
-		ErrorResponse(w, "Unable to create directory", http.StatusInternalServerError)
-		return
-	}
-
-	f, err := os.OpenFile(fp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		ErrorResponse(w, "Unable to store file", http.StatusBadRequest)
-		return
-	}
-	if _, err := io.Copy(f, file); err != nil {
-		f.Close()
-		ErrorResponse(w, "Unable to write file", http.StatusInternalServerError)
-		return
-	}
-	if err := f.Close(); err != nil {
-		ErrorResponse(w, "Unable to finalize file", http.StatusInternalServerError)
-		return
-	}
-
-	info, err := os.Stat(fp)
-	absBase, _ := filepath.Abs(SETTINGS.Get("base"))
-	relPath := strings.TrimPrefix(fp, absBase)
-	relDir := filepath.Dir(relPath)
-	if !strings.HasSuffix(relDir, string(filepath.Separator)) {
-		relDir += string(filepath.Separator)
-	}
-
-	if err == nil {
-		cached := &File{
-			Name:    clFilename,
-			Size:    info.Size(),
-			AbsPath: filepath.Dir(fp),
-			RelPath: relDir,
-			IsDir:   false,
-			ModDate: info.ModTime().Unix(),
-		}
-		cached.SetContentType()
-		Cache.Set(cached.relativePath(), cached)
-	}
-
+	// Cache is NOT mutated here; background sync loop owns Cache updates.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 	json.NewEncoder(w).Encode(UploadSuccesResponse{
 		Message:     "Upload succeeded",
 		Filename:    clFilename,
-		ContentURL:  "/content/" + url.PathEscape(relPath),
-		Directories: removeEmpty(strings.Split(filepath.ToSlash(relDir), "/")),
+		ContentURL:  "/content/" + url.PathEscape(relKey),
+		Directories: dirOut,
 	})
 }
 
@@ -349,7 +379,118 @@ func cycleRest(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(strconv.Itoa(Cache.LastCycleSec()))
 }
 
-// Embedded Web Frontend
+// ============================================================================
+// Subtitles (.srt -> WebVTT on the fly) & Opt-in Container Remuxing (ffmpeg)
+// ============================================================================
+
+func convertSRTToVTT(r io.Reader) string {
+	var b strings.Builder
+	b.WriteString("WEBVTT\n\n")
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		line = strings.TrimPrefix(line, "\ufeff")
+		line = srtTimingRe.ReplaceAllString(line, "$1.$2 --> $3.$4")
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func vttRest(w http.ResponseWriter, r *http.Request) {
+	setHeader(w)
+	key, err := decodeRouteKey(r, "/vtt")
+	if err != nil {
+		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
+		return
+	}
+	file, ok := Cache.Get(key)
+	if !ok || file.IsDir {
+		ErrorResponse(w, "Subtitle not found", http.StatusNotFound)
+		return
+	}
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	rsc, err := ActiveStorage.Open(r.Context(), file)
+	if err != nil {
+		ErrorResponse(w, "Subtitle not found", http.StatusNotFound)
+		return
+	}
+	defer rsc.Close()
+
+	w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+	if strings.HasSuffix(strings.ToLower(file.Name), ".vtt") {
+		http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), rsc)
+		return
+	}
+	vtt := convertSRTToVTT(rsc)
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(vtt))
+}
+
+func hasFFmpeg() bool {
+	_, err := exec.LookPath("ffmpeg")
+	return err == nil
+}
+
+func remuxRest(w http.ResponseWriter, r *http.Request) {
+	setHeader(w)
+	if SETTINGS.Get("remux") != "true" || !hasFFmpeg() {
+		ErrorResponse(w, "Remuxing is disabled or ffmpeg is unavailable", http.StatusNotImplemented)
+		return
+	}
+	key, err := decodeRouteKey(r, "/remux")
+	if err != nil {
+		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
+		return
+	}
+	file, ok := Cache.Get(key)
+	if !ok || file.IsDir {
+		ErrorResponse(w, "File not found", http.StatusNotFound)
+		return
+	}
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	src, err := ActiveStorage.Open(r.Context(), file)
+	if err != nil {
+		ErrorResponse(w, "File not found", http.StatusNotFound)
+		return
+	}
+	defer src.Close()
+
+	cmd := exec.CommandContext(
+		r.Context(),
+		"ffmpeg",
+		"-loglevel", "error",
+		"-i", "pipe:0",
+		"-c:v", "copy",
+		"-c:a", "aac",
+		"-movflags", "frag_keyframe+empty_moov",
+		"-f", "mp4",
+		"pipe:1",
+	)
+	cmd.Stdin = src
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		ErrorResponse(w, "Unable to initialize remux stream", http.StatusInternalServerError)
+		return
+	}
+	if err := cmd.Start(); err != nil {
+		ErrorResponse(w, "Unable to start ffmpeg", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp4")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, stdout)
+	_ = cmd.Wait()
+}
+
+// ============================================================================
+// Embedded Web Frontend & Semantic Autoindex / HTML Views
+// ============================================================================
+
 func webHandler() http.Handler {
 	sub, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -362,20 +503,29 @@ func webHandler() http.Handler {
 	})
 }
 
-// Legacy HTML Views
+// itemsView serves clean semantic Autoindex HTML (compatible with rclone http, wget -r, curl, Kodi, VLC)
 func itemsView(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
 	listItems := handleParameters(w, r)
-	items := []string{}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	var b strings.Builder
+	b.WriteString("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Index of Silo</title></head><body>\n<h1>Index of Silo</h1>\n<ul>\n")
 	for _, item := range listItems {
-		items = append(items, fmt.Sprintf("<a href=\"%s\">%s</a>", item.ViewURL, template.HTMLEscapeString(item.Name)))
+		if item.IsDir {
+			continue
+		}
+		name := template.HTMLEscapeString(item.Name)
+		b.WriteString(fmt.Sprintf("  <li><a href=\"%s\">%s</a> (<a href=\"%s\">view</a>)</li>\n", item.ContentURL, name, item.ViewURL))
 	}
-	fmt.Fprintf(w, "<html><body>%s</body></html>", strings.Join(items, "<br>"))
+	b.WriteString("</ul>\n</body></html>\n")
+	w.WriteHeader(http.StatusOK)
+	w.Write([]byte(b.String()))
 }
 
 func viewView(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
-	filename, err := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/view"))
+	filename, err := decodeRouteKey(r, "/view")
 	if err != nil {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
@@ -385,18 +535,20 @@ func viewView(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
+	lf := file.ListFile()
 	safeName := template.HTMLEscapeString(file.Name)
-	fmt.Fprintf(w, `<html><body>
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprintf(w, `<!DOCTYPE html><html><body>
 		<h1>%s</h1>
-		<p>Video <a href="/video%s">%s</a></p>
-		<p>Content <a href="/content%s" download>download</a></p>
-		<p>Image <img src="/content%s"></p>
-	</body></html>`, safeName, file.urlEncoded(), safeName, file.urlEncoded(), file.urlEncoded())
+		<p>Video <a href="%s">%s</a> | <a href="%s">Open in VLC (.xspf)</a></p>
+		<p>Content <a href="%s" download>download</a></p>
+		<p>Image <img src="%s"></p>
+	</body></html>`, safeName, lf.VideoURL, safeName, lf.VlcURL, lf.ContentURL, lf.ContentURL)
 }
 
 func videoView(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
-	filename, err := url.PathUnescape(strings.TrimPrefix(r.URL.Path, "/video"))
+	filename, err := decodeRouteKey(r, "/video")
 	if err != nil {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
@@ -406,6 +558,7 @@ func videoView(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := videoTmpl.Execute(w, file.ListFile()); err != nil {
 		log.Printf("videoView template error: %v", err)
 	}
@@ -413,7 +566,8 @@ func videoView(w http.ResponseWriter, r *http.Request) {
 
 func addView(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
-	fmt.Fprint(w, `<html><body>
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, `<!DOCTYPE html><html><body>
 		<form enctype="multipart/form-data" action="/upload/" method="post">
 			<input type="file" name="uploadfile" />
 			<input type="text" name="dirs[]" value=""/>

@@ -4,18 +4,17 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os"
-	"path/filepath"
+	"reflect"
 	"time"
 )
 
-func syncFiles(ctx context.Context, path string) {
+func syncFiles(ctx context.Context) {
 	interval := time.Duration(SETTINGS.GetInt("sync")) * time.Second
 	if interval <= 0 {
 		interval = 600 * time.Second
 	}
 
-	syncOnce(path)
+	syncOnce(ctx)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -25,24 +24,32 @@ func syncFiles(ctx context.Context, path string) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			syncOnce(path)
+			syncOnce(ctx)
 		}
 	}
 }
 
-func syncOnce(path string) {
+func syncOnce(ctx context.Context) {
 	start := time.Now()
-	fileChan := make(chan *File, 100)
-	go DirWalk(path, fileChan, true)
-	items := make(map[string]*File)
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
 
+	fileChan, err := ActiveStorage.Walk(ctx)
+	if err != nil {
+		log.Printf("sync: walk error: %v", err)
+		return
+	}
+
+	items := make(map[string]*File)
 	updateCache := false
+
 	for file := range fileChan {
 		filePath := file.relativePath()
 		cachedFile, found := Cache.Get(filePath)
-		if !found || cachedFile.ModDate != file.ModDate {
+		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || !reflect.DeepEqual(cachedFile.Meta, file.Meta) {
 			updateCache = true
-			if !file.IsDir {
+			if !file.IsDir && file.ContentType == "" {
 				file.SetContentType()
 			}
 			items[filePath] = file
@@ -55,52 +62,4 @@ func syncOnce(path string) {
 		Cache.Update(items)
 	}
 	fmt.Println("ingestion took:", time.Since(start))
-}
-
-func DirWalk(path string, fileChan chan *File, toplevel bool) {
-	if toplevel {
-		defer close(fileChan)
-	}
-
-	var absPath string
-	if filepath.IsAbs(path) {
-		absPath = path
-	} else {
-		var err error
-		absPath, err = filepath.Abs(path)
-		if err != nil {
-			log.Printf("sync: unable to resolve path %q: %v", path, err)
-			return
-		}
-	}
-
-	entries, err := os.ReadDir(absPath)
-	if err != nil {
-		log.Printf("sync: unable to read dir %q: %v", absPath, err)
-		return
-	}
-	basePath := SETTINGS.Get("base")
-
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			log.Printf("sync: unable to stat %q: %v", entry.Name(), err)
-			continue
-		}
-		relDir := ""
-		if len(path) >= len(basePath) {
-			relDir = path[len(basePath):]
-		}
-		fileChan <- &File{
-			Name:    entry.Name(),
-			ModDate: info.ModTime().Unix(),
-			Size:    info.Size(),
-			AbsPath: absPath,
-			RelPath: relDir + string(filepath.Separator),
-			IsDir:   entry.IsDir(),
-		}
-		if entry.IsDir() {
-			DirWalk(filepath.Join(path, entry.Name()), fileChan, false)
-		}
-	}
 }

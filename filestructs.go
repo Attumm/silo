@@ -4,7 +4,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,7 +13,7 @@ import (
 )
 
 // Global Cache Readonly for user input.
-//Sync goroutine is responsible for updating the cache
+// Sync goroutine is responsible for updating the cache.
 type CacheMap map[string]*File
 type CacheFiles struct {
 	Cycle int64
@@ -26,14 +26,6 @@ func (c *CacheFiles) Set(k string, f *File) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 	c.Items[k] = f
-	c.Cycle = time.Now().UnixNano()
-}
-
-func (c *CacheFiles) Delete(k string) {
-	c.Mu.Lock()
-	defer c.Mu.Unlock()
-	delete(c.Items, k)
-	c.Cycle = time.Now().UnixNano()
 }
 
 func (c *CacheFiles) Get(k string) (*File, bool) {
@@ -66,6 +58,13 @@ func (c *CacheFiles) LastCycleSec() int {
 	return int(c.LastCycle() / 1000000)
 }
 
+type ShadowMeta struct {
+	Title       string   `json:"Title,omitempty"`
+	Description string   `json:"Description,omitempty"`
+	Tags        []string `json:"Tags,omitempty"`
+	SHA256      string   `json:"SHA256,omitempty"`
+}
+
 // File And ListFile Structs and functions
 type File struct {
 	Name        string
@@ -75,6 +74,9 @@ type File struct {
 	IsDir       bool
 	ModDate     int64
 	ContentType string
+	ETag        string
+	StorageKey  string
+	Meta        *ShadowMeta
 }
 
 type ListFile struct {
@@ -88,6 +90,9 @@ type ListFile struct {
 	ContentURL  string
 	VideoURL    string
 	ViewURL     string
+	VlcURL      string
+	SubtitleURL string
+	Meta        *ShadowMeta `json:",omitempty"`
 }
 
 type ListFileGrouped struct {
@@ -101,7 +106,14 @@ type ListFileGrouped struct {
 	ContentURL  string
 	VideoURL    string
 	ViewURL     string
+	VlcURL      string
+	SubtitleURL string
+	Meta        *ShadowMeta `json:",omitempty"`
 	Grouped     []*ListFileGrouped
+}
+
+func dirJoinKey(dirs []string) string {
+	return strings.Join(dirs, "/")
 }
 
 func ListFileToGrouped(items []ListFile) *ListFileGrouped {
@@ -110,32 +122,37 @@ func ListFileToGrouped(items []ListFile) *ListFileGrouped {
 		ModDate:     1,
 		SizeBytes:   "1",
 		IsDir:       true,
-		ContentType: "",
-		DetailURL:   "",
-		ContentURL:  "",
-		VideoURL:    "",
-		ViewURL:     "",
 		Directories: []string{},
 		Grouped:     []*ListFileGrouped{},
 	}
 
 	dirs := make(map[string]*ListFileGrouped)
-	groupedItems := []*ListFileGrouped{}
+	groupedItems := make([]*ListFileGrouped, 0, len(items))
 	for _, item := range items {
 		itemGrouped := item.ListFileGrouped()
 		groupedItems = append(groupedItems, itemGrouped)
 
 		if itemGrouped.IsDir {
-			key := strings.Join(itemGrouped.Directories, "") + itemGrouped.Name
+			parent := dirJoinKey(itemGrouped.Directories)
+			var key string
+			if parent == "" {
+				key = itemGrouped.Name
+			} else {
+				key = parent + "/" + itemGrouped.Name
+			}
 			dirs[key] = itemGrouped
 		}
 	}
 
-	dirs["root"] = topLevel
 	for _, item := range groupedItems {
-		dirItem := dirs[strings.Join(item.Directories, "")]
+		parentKey := dirJoinKey(item.Directories)
+		if parentKey == "" {
+			topLevel.Grouped = append(topLevel.Grouped, item)
+			continue
+		}
+		dirItem := dirs[parentKey]
 		if dirItem == nil {
-			dirItem = dirs["root"]
+			dirItem = topLevel
 		}
 		dirItem.Grouped = append(dirItem.Grouped, item)
 	}
@@ -147,40 +164,87 @@ func (f File) fullPath() string {
 }
 
 func (f File) relativePath() string {
-	return filepath.Join(f.RelPath, f.Name)
+	return path.Join("/", filepath.ToSlash(f.RelPath), f.Name)
 }
 
 func (f File) urlEncoded() string {
-	parts := removeEmpty(strings.Split(filepath.ToSlash(f.relativePath()), "/"))
-	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
-	}
-	return strings.Join(parts, "/")
+	return url.PathEscape(f.relativePath())
 }
 
 func (f File) urlFor(s string) string {
 	return "/" + s + "/" + f.urlEncoded()
 }
 
+func detectContentTypeByNameOrHeader(name string, header []byte) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".mkv":
+		return "video/x-matroska"
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".webm":
+		return "video/webm"
+	case ".mov":
+		return "video/quicktime"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".mp3":
+		return "audio/mpeg"
+	case ".flac":
+		return "audio/flac"
+	case ".m4a":
+		return "audio/mp4"
+	case ".ogg", ".opus":
+		return "audio/ogg"
+	case ".srt":
+		return "application/x-subrip"
+	case ".vtt":
+		return "text/vtt"
+	case ".epub":
+		return "application/epub+zip"
+	case ".cbz":
+		return "application/vnd.comicbook+zip"
+	case ".cbr":
+		return "application/vnd.comicbook-rar"
+	}
+	if extType := mime.TypeByExtension(ext); extType != "" {
+		return extType
+	}
+	if len(header) > 0 {
+		return http.DetectContentType(header)
+	}
+	return "application/octet-stream"
+}
+
 func (f *File) SetContentType() {
-	if extType := mime.TypeByExtension(filepath.Ext(f.Name)); extType != "" {
-		f.ContentType = extType
-		return
+	f.ContentType = detectContentTypeByNameOrHeader(f.Name, nil)
+}
+
+func findPairedSubtitle(c *CacheFiles, f File) (*File, bool) {
+	if c == nil || f.IsDir {
+		return nil, false
 	}
-	osFile, err := os.Open(f.fullPath())
-	if err != nil {
-		return
+	ext := filepath.Ext(f.Name)
+	if ext == "" {
+		return nil, false
 	}
-	defer osFile.Close()
-	buffer := make([]byte, 512)
-	if _, err := osFile.Read(buffer); err != nil {
-		return
+	switch strings.ToLower(ext) {
+	case ".srt", ".vtt", ".ass":
+		return nil, false
 	}
-	f.ContentType = http.DetectContentType(buffer)
+	stem := strings.TrimSuffix(f.Name, ext)
+	dirPrefix := path.Dir(f.relativePath())
+	for _, subExt := range []string{".vtt", ".srt", ".ass"} {
+		candKey := path.Join(dirPrefix, stem+subExt)
+		if subFile, ok := c.Get(candKey); ok && !subFile.IsDir {
+			return subFile, true
+		}
+	}
+	return nil, false
 }
 
 func (f File) ListFile() ListFile {
-	return ListFile{
+	lf := ListFile{
 		Name:        f.Name,
 		ModDate:     f.ModDate,
 		SizeBytes:   strconv.FormatInt(f.Size, 10),
@@ -191,7 +255,15 @@ func (f File) ListFile() ListFile {
 		VideoURL:    f.urlFor("video"),
 		ViewURL:     f.urlFor("view"),
 		Directories: removeEmpty(strings.Split(filepath.ToSlash(f.RelPath), "/")),
+		Meta:        f.Meta,
 	}
+	if !f.IsDir {
+		lf.VlcURL = f.urlFor("vlc")
+		if sub, ok := findPairedSubtitle(Cache, f); ok {
+			lf.SubtitleURL = sub.urlFor("vtt")
+		}
+	}
+	return lf
 }
 
 func (f ListFile) ListFileGrouped() *ListFileGrouped {
@@ -205,6 +277,9 @@ func (f ListFile) ListFileGrouped() *ListFileGrouped {
 		ContentURL:  f.ContentURL,
 		VideoURL:    f.VideoURL,
 		ViewURL:     f.ViewURL,
+		VlcURL:      f.VlcURL,
+		SubtitleURL: f.SubtitleURL,
+		Meta:        f.Meta,
 		Directories: f.Directories,
 		Grouped:     []*ListFileGrouped{},
 	}

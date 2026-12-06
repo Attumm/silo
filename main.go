@@ -19,28 +19,62 @@ func init() {
 	SETTINGS.Set("host", "0.0.0.0:8000", "enter host with port")
 	SETTINGS.Set("cors", "not-set", "Domains whitelisted under cors")
 	SETTINGS.Set("readonly", "false", "Run in read-only mode (true/false)")
+	SETTINGS.Set("inbox", "false", "Enable write-only /inbox/ dropbox even in read-only mode (true/false)")
+	SETTINGS.Set("remux", "false", "Enable opt-in ffmpeg /remux/ container remuxing (true/false)")
 	SETTINGS.Set("apikey", "not-set", "Optional API key required for upload/delete")
 	SETTINGS.SetInt("sync", 600, "Pause between directory cache syncs, in seconds")
+
+	// Storage backend & S3 + Read-Through Cache Layer settings
+	SETTINGS.Set("backend", "local", "Storage backend: local or s3")
+	SETTINGS.Set("s3-endpoint", "not-set", "S3 endpoint URL (e.g. https://s3.amazonaws.com or http://peer:8000/s3)")
+	SETTINGS.Set("s3-bucket", "", "S3 bucket name")
+	SETTINGS.Set("s3-region", "us-east-1", "S3 region")
+	SETTINGS.Set("s3-access-key", "not-set", "S3 access key ID")
+	SETTINGS.Set("s3-secret-key", "not-set", "S3 secret access key")
+	SETTINGS.Set("s3-prefix", "", "Optional key prefix inside S3 bucket")
+	SETTINGS.Set("s3-cache-dir", "not-set", "Optional local directory for Layer-2 read-through S3 object caching")
+	SETTINGS.SetInt("s3-cache-max-mb", 256, "Max object size in MB to store in Layer-2 read-through disk cache")
+
+	// Native TLS settings
+	SETTINGS.Set("tls-cert", "not-set", "Path to TLS certificate PEM file")
+	SETTINGS.Set("tls-key", "not-set", "Path to TLS private key PEM file")
 }
 
 func newRouter() *http.ServeMux {
 	mux := http.NewServeMux()
 
-	// REST API (no /v1)
+	// Core Collection & Protocol Views (all powered by handleParameters over Cache)
+	mux.HandleFunc("/list/group/", listGroupedRest)
+	mux.HandleFunc("/list/m3u/", listM3URest)
+	mux.HandleFunc("/list/xspf/", listXSPFRest)
+	mux.HandleFunc("/list/rss/", listRSSRest)
+	mux.HandleFunc("/list/opds/", listOPDSRest)
+	mux.HandleFunc("/list/", listRest)
+
+	// Per-Item Views (all resolved via Cache.Get)
+	mux.HandleFunc("/detail/", detailRest)
+	mux.HandleFunc("/content/", contentRest)
+	mux.HandleFunc("/delete/", deleteRest)
+	mux.HandleFunc("/vlc/", singleVLCView)
+	mux.HandleFunc("/vtt/", vttRest)
+	mux.HandleFunc("/remux/", remuxRest)
+
+	// Upload, Inbox, Cycle & Health
+	mux.HandleFunc("/upload/", uploadRest)
+	mux.HandleFunc("/inbox/", inboxRest)
+	mux.HandleFunc("/cycle/", cycleRest)
 	mux.HandleFunc("/health", healthRest)
 	mux.HandleFunc("/api/health", healthRest)
 	mux.HandleFunc("/api/files/group", listGroupedRest)
 	mux.HandleFunc("/api/files", listRest)
 
-	mux.HandleFunc("/list/group/", listGroupedRest)
-	mux.HandleFunc("/list/", listRest)
-	mux.HandleFunc("/detail/", detailRest)
-	mux.HandleFunc("/content/", contentRest)
-	mux.HandleFunc("/upload/", uploadRest)
-	mux.HandleFunc("/delete/", deleteRest)
-	mux.HandleFunc("/cycle/", cycleRest)
+	// WebDAV Virtual Mount & Outbound S3-Compatible API over Cache
+	mux.HandleFunc("/webdav/", webdavHandler)
+	mux.HandleFunc("/webdav", webdavHandler)
+	mux.HandleFunc("/s3/", s3APIHandler)
+	mux.HandleFunc("/s3", s3APIHandler)
 
-	// Legacy HTML views & original Vue frontend
+	// HTML Autoindex & Legacy Views
 	mux.HandleFunc("/legacy/", func(w http.ResponseWriter, r *http.Request) {
 		setHeader(w)
 		http.ServeFile(w, r, "index.html")
@@ -50,7 +84,7 @@ func newRouter() *http.ServeMux {
 	mux.HandleFunc("/video/", videoView)
 	mux.HandleFunc("/add/", addView)
 
-	// Embedded Web Frontend
+	// Zero-npm Embedded Web UI
 	mux.Handle("/", webHandler())
 
 	return mux
@@ -58,18 +92,21 @@ func newRouter() *http.ServeMux {
 
 func main() {
 	SETTINGS.Parse()
+	ActiveStorage = initStorage()
 
 	fmt.Println("Start server:", SETTINGS.Get("host"))
-	fmt.Println("File path:", SETTINGS.Get("base"))
-	fmt.Println("Sync pause, seconds:", SETTINGS.GetInt("sync"))
-	if SETTINGS.Get("readonly") == "true" {
-		fmt.Println("Mode: read-only")
+	fmt.Println("Backend:", SETTINGS.Get("backend"))
+	if SETTINGS.Get("backend") == "local" {
+		fmt.Println("File path:", SETTINGS.Get("base"))
+	} else {
+		fmt.Println("S3 endpoint:", SETTINGS.Get("s3-endpoint"), "bucket:", SETTINGS.Get("s3-bucket"))
 	}
+	fmt.Println("Sync pause, seconds:", SETTINGS.GetInt("sync"))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	go syncFiles(ctx, SETTINGS.Get("base"))
+	go syncFiles(ctx)
 
 	srv := &http.Server{
 		Addr:              SETTINGS.Get("host"),
@@ -87,7 +124,16 @@ func main() {
 		}
 	}()
 
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	certFile := SETTINGS.Get("tls-cert")
+	keyFile := SETTINGS.Get("tls-key")
+	var err error
+	if certFile != "" && certFile != "not-set" && keyFile != "" && keyFile != "not-set" {
+		fmt.Println("TLS enabled:", certFile)
+		err = srv.ListenAndServeTLS(certFile, keyFile)
+	} else {
+		err = srv.ListenAndServe()
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }

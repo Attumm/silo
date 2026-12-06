@@ -22,12 +22,15 @@
       padding: 24px; transition: transform 0.15s, border-color 0.15s;
     }
     a.card:hover { transform: translateY(-3px); }
+    a.card.modern { border-color: rgba(16,185,129,0.45); grid-column: 1 / -1; }
+    a.card.modern:hover { border-color: #10b981; }
     a.card.codrops:hover { border-color: #c8ff00; }
     a.card.themeforest:hover { border-color: #3b82f6; }
     .tag {
       display: inline-block; font-size: 0.72rem; font-weight: 600; text-transform: uppercase;
       letter-spacing: 0.08em; padding: 3px 9px; border-radius: 999px; margin-bottom: 14px;
     }
+    .modern .tag { background: rgba(16,185,129,0.16); color: #34d399; }
     .codrops .tag { background: rgba(200,255,0,0.14); color: #c8ff00; }
     .themeforest .tag { background: rgba(59,130,246,0.16); color: #60a5fa; }
     h2 { margin: 0 0 8px; font-size: 1.25rem; }
@@ -39,6 +42,11 @@
     <h1>Silo</h1>
     <p class="sub">Choose a bundled zero-npm frontend to explore your files.</p>
     <div class="cards">
+      <a class="card modern" href="/modern/">
+        <span class="tag">Full 360 · Featured</span>
+        <h2>Modern Silo UI (ThemeForest Pro) →</h2>
+        <p>Full-featured cloud &amp; media workspace built on ThemeForest: collapsible directory tree, shareable deep-links, VLC (.xspf &amp; vlc://), WebVTT subtitles, Remux MP4, RSS/OPDS/M3U8/WebDAV/S3 Connect Hub, Shadow Metadata, and Inbox Dropbox.</p>
+      </a>
       <a class="card codrops" href="/codrops/">
         <span class="tag">Experimental</span>
         <h2>Codrops UI →</h2>

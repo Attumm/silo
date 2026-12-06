@@ -2,10 +2,11 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,10 +15,14 @@ import (
 func setupTestServer(t *testing.T) (*http.ServeMux, string) {
 	t.Helper()
 	dir := t.TempDir()
+	SETTINGS.Set("backend", "local", "test backend")
 	SETTINGS.Set("base", dir, "test base")
 	SETTINGS.Set("readonly", "false", "test readonly")
+	SETTINGS.Set("inbox", "false", "test inbox")
+	SETTINGS.Set("remux", "false", "test remux")
 	SETTINGS.Set("apikey", "not-set", "test apikey")
 	SETTINGS.Set("cors", "not-set", "test cors")
+	ActiveStorage = &LocalStorage{Base: dir}
 	Cache = &CacheFiles{Items: make(CacheMap)}
 	return newRouter(), dir
 }
@@ -51,16 +56,13 @@ func TestSafeJoinBase(t *testing.T) {
 	}
 }
 
-func TestUploadListDeleteAndCacheSync(t *testing.T) {
+func TestReadOnlyCacheInvariantAndSyncLifecycle(t *testing.T) {
 	mux, _ := setupTestServer(t)
 
-	// Upload a file
+	// Upload a file via /upload/
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile("uploadfile", "hello.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	fw, _ := mw.CreateFormFile("uploadfile", "hello.txt")
 	fw.Write([]byte("hello silo"))
 	mw.WriteField("dirs[]", "notes")
 	mw.Close()
@@ -69,59 +71,254 @@ func TestUploadListDeleteAndCacheSync(t *testing.T) {
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
-
 	if rec.Code != http.StatusCreated {
-		t.Fatalf("upload status = %d, want %d; body = %s", rec.Code, http.StatusCreated, rec.Body.String())
+		t.Fatalf("upload status = %d, want 201; body = %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify immediate cache sync via /api/files
+	// Strict read-only Cache invariant: HTTP upload MUST NOT mutate Cache directly!
+	if Cache.Length() != 0 {
+		t.Fatalf("expected Cache to remain untouched (0) before syncOnce, got %d", Cache.Length())
+	}
+
+	// Background sync indexes storage into Cache
+	syncOnce(context.Background())
+	if Cache.Length() == 0 {
+		t.Fatal("expected Cache to be populated after syncOnce")
+	}
+
+	// Verify /list/ returns flat %2F-encoded ContentURL and pre-slice Total-Items header
 	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/files?q=hello", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/list/?page=1&pagesize=1", nil))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("list status = %d, want 200", rec.Code)
+		t.Fatalf("list status = %d", rec.Code)
 	}
-	var items []ListFile
-	if err := json.Unmarshal(rec.Body.Bytes(), &items); err != nil {
-		t.Fatalf("unmarshal list: %v", err)
-	}
-	if len(items) != 1 || items[0].Name != "hello.txt" {
-		t.Fatalf("expected 1 cached item hello.txt, got %+v", items)
+	if gotTotal := rec.Header().Get("Total-Items"); gotTotal != "2" { // "notes" dir + "hello.txt"
+		t.Fatalf("Total-Items = %q, want \"2\"", gotTotal)
 	}
 
-	// Delete via DELETE /content/...
+	// Delete file via DELETE /content/%2Fnotes%2Fhello.txt
 	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, items[0].ContentURL, nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/content/%2Fnotes%2Fhello.txt", nil))
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete status = %d, want 204; body = %s", rec.Code, rec.Body.String())
 	}
 
-	// Verify immediate removal from cache
+	// After next sync, file is gone
+	syncOnce(context.Background())
+	if _, ok := Cache.Get("/notes/hello.txt"); ok {
+		t.Fatal("expected /notes/hello.txt removed from Cache after syncOnce")
+	}
+}
+
+func TestPercentFilenameRangeAndShadowMeta(t *testing.T) {
+	mux, dir := setupTestServer(t)
+
+	moviesDir := filepath.Join(dir, "movies")
+	os.MkdirAll(moviesDir, 0o755)
+	videoPath := filepath.Join(moviesDir, "100% real clip.mp4")
+	os.WriteFile(videoPath, []byte("0123456789abcdef"), 0o644)
+	os.WriteFile(videoPath+shadowSuffix, []byte(`{"Title":"Real Clip","Tags":["demo","hd"]}`), 0o644)
+	os.WriteFile(filepath.Join(moviesDir, "100% real clip.srt"), []byte("1\r\n00:00:01,250 --> 00:00:03,500\r\nHello world!\r\n"), 0o644)
+
+	syncOnce(context.Background())
+
+	f, ok := Cache.Get("/movies/100% real clip.mp4")
+	if !ok {
+		t.Fatal("expected file with literal '%' in Cache")
+	}
+	lf := f.ListFile()
+	if lf.Meta == nil || lf.Meta.Title != "Real Clip" {
+		t.Fatalf("expected ShadowMeta loaded, got %+v", lf.Meta)
+	}
+	if lf.SubtitleURL == "" {
+		t.Fatal("expected paired SubtitleURL on ListFile")
+	}
+
+	// Detail lookup via %2F-encoded URL with %25 literal percent
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, lf.DetailURL, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail %s failed: %d %s", lf.DetailURL, rec.Code, rec.Body.String())
+	}
+
+	// Byte-range request (VLC seeking probe)
+	req := httptest.NewRequest(http.MethodGet, lf.ContentURL, nil)
+	req.Header.Set("Range", "bytes=4-9")
 	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/files?q=hello", nil))
-	items = nil
-	json.Unmarshal(rec.Body.Bytes(), &items)
-	if len(items) != 0 {
-		t.Fatalf("expected 0 items after delete, got %+v", items)
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "456789" {
+		t.Fatalf("range status=%d body=%q, want 206 \"456789\"", rec.Code, rec.Body.String())
+	}
+
+	// On-the-fly .srt -> WebVTT conversion
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, lf.SubtitleURL, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "WEBVTT") || !strings.Contains(rec.Body.String(), "00:00:01.250 --> 00:00:03.500") {
+		t.Fatalf("unexpected vtt response: %d %q", rec.Code, rec.Body.String())
+	}
+
+	// VLC M3U8, XSPF (with <vlc:node> and sub-file), Single VLC, RSS, OPDS, and WebDAV
+	for _, tc := range []struct {
+		method string
+		url    string
+		want   int
+		substr string
+	}{
+		{http.MethodGet, "/list/m3u/?dirs=movies", http.StatusOK, "#EXTVLCOPT:sub-file="},
+		{http.MethodGet, "/list/xspf/", http.StatusOK, `<vlc:node title="movies">`},
+		{http.MethodGet, lf.VlcURL, http.StatusOK, "<vlc:option>sub-file="},
+		{http.MethodGet, "/list/rss/?dirs=movies", http.StatusOK, "<enclosure"},
+		{http.MethodGet, "/list/opds/", http.StatusOK, "http://opds-spec.org/acquisition"},
+		{"PROPFIND", "/webdav/movies/", http.StatusMultiStatus, "100% real clip.mp4"},
+	} {
+		rec = httptest.NewRecorder()
+		r := httptest.NewRequest(tc.method, tc.url, nil)
+		r.Host = "silo.local:8000"
+		mux.ServeHTTP(rec, r)
+		if rec.Code != tc.want || !strings.Contains(rec.Body.String(), tc.substr) {
+			t.Fatalf("%s %s: status=%d (want %d), missing %q in:\n%s", tc.method, tc.url, rec.Code, tc.want, tc.substr, rec.Body.String())
+		}
+	}
+}
+
+func TestInboxAllowsDropboxWhileReadOnly(t *testing.T) {
+	mux, _ := setupTestServer(t)
+	SETTINGS.Set("readonly", "true", "ro")
+	SETTINGS.Set("inbox", "true", "inbox enabled")
+
+	// Normal /upload/ blocked in read-only mode
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/upload/", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("/upload/ status = %d, want 403", rec.Code)
+	}
+
+	// /inbox/ permitted in read-only mode when -inbox=true
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, _ := mw.CreateFormFile("uploadfile", "drop.txt")
+	fw.Write([]byte("drop payload"))
+	mw.Close()
+
+	req := httptest.NewRequest(http.MethodPost, "/inbox/?user=alice", &body)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("/inbox/ status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+
+	syncOnce(context.Background())
+	if _, ok := Cache.Get("/inbox/alice/drop.txt"); !ok {
+		t.Fatal("expected /inbox/alice/drop.txt indexed after syncOnce")
+	}
+}
+
+func TestBidirectionalS3AndReadThroughCacheLayer(t *testing.T) {
+	// 1. Populate Silo and snapshot its outbound /s3/ responses (ListObjectsV2 + GetObject)
+	upMux, upDir := setupTestServer(t)
+	os.MkdirAll(filepath.Join(upDir, "docs"), 0o755)
+	os.WriteFile(filepath.Join(upDir, "docs", "guide.txt"), []byte("cached from upstream s3"), 0o644)
+	syncOnce(context.Background())
+
+	listRec := httptest.NewRecorder()
+	upMux.ServeHTTP(listRec, httptest.NewRequest(http.MethodGet, "/s3/silo?list-type=2", nil))
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), "<Key>docs/guide.txt</Key>") {
+		t.Fatalf("outbound S3 ListObjectsV2 failed: %d %s", listRec.Code, listRec.Body.String())
+	}
+
+	objRec := httptest.NewRecorder()
+	upMux.ServeHTTP(objRec, httptest.NewRequest(http.MethodGet, "/s3/silo/docs/guide.txt", nil))
+	if objRec.Code != http.StatusOK || objRec.Body.String() != "cached from upstream s3" {
+		t.Fatalf("outbound S3 GetObject failed: %d %s", objRec.Code, objRec.Body.String())
+	}
+
+	// Serve those exact Silo /s3/ responses from an external upstream HTTP server
+	listXML := listRec.Body.Bytes()
+	objBytes := objRec.Body.Bytes()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("list-type") == "2" {
+			w.Header().Set("Content-Type", "application/xml")
+			w.Write(listXML)
+			return
+		}
+		if r.URL.Path == "/s3/silo/docs/guide.txt" {
+			w.WriteHeader(http.StatusOK)
+			w.Write(objBytes)
+		}
+	}))
+	defer upstream.Close()
+
+	// 2. Configure downstream S3Storage pointing at upstream's /s3 endpoint + Layer 2 CacheDir
+	layer2Dir := t.TempDir()
+	Cache = &CacheFiles{Items: make(CacheMap)}
+	ActiveStorage = &S3Storage{
+		Endpoint:   upstream.URL + "/s3",
+		Bucket:     "silo",
+		CacheDir:   layer2Dir,
+		CacheMaxMB: 16,
+		Client:     upstream.Client(),
+	}
+	downMux := newRouter()
+
+	// Sync downstream Layer-1 in-memory Cache from upstream S3 ListObjectsV2
+	syncOnce(context.Background())
+	f, ok := Cache.Get("/docs/guide.txt")
+	if !ok {
+		t.Fatalf("expected /docs/guide.txt synced from upstream S3, got Cache len=%d", Cache.Length())
+	}
+
+	// First GET populates Layer-2 read-through disk cache
+	rec := httptest.NewRecorder()
+	downMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, f.ListFile().ContentURL, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "cached from upstream s3" {
+		t.Fatalf("first S3 GET failed: %d %q", rec.Code, rec.Body.String())
+	}
+
+	// Shut down upstream completely — second GET MUST succeed from Layer-2 disk cache!
+	upstream.Close()
+	rec = httptest.NewRecorder()
+	downMux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, f.ListFile().ContentURL, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "cached from upstream s3" {
+		t.Fatalf("Layer-2 cached GET after upstream shutdown failed: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListFileToGroupedNoRootOrSeparatorCollision(t *testing.T) {
+	items := []ListFile{
+		{Name: "root", IsDir: true, Directories: []string{}},
+		{Name: "inside_root.txt", IsDir: false, Directories: []string{"root"}},
+		{Name: "a", IsDir: true, Directories: []string{}},
+		{Name: "ab", IsDir: true, Directories: []string{}},
+		{Name: "bc", IsDir: true, Directories: []string{"a"}},
+		{Name: "c", IsDir: true, Directories: []string{"ab"}},
+		{Name: "in_a_bc.txt", IsDir: false, Directories: []string{"a", "bc"}},
+		{Name: "in_ab_c.txt", IsDir: false, Directories: []string{"ab", "c"}},
+	}
+	tree := ListFileToGrouped(items)
+	if len(tree.Grouped) != 3 || tree.Grouped[0].Name != "root" {
+		t.Fatalf("expected 3 top-level folders starting with 'root', got %+v", tree.Grouped)
+	}
+	if len(tree.Grouped[0].Grouped) != 1 || tree.Grouped[0].Grouped[0].Name != "inside_root.txt" {
+		t.Fatalf("expected inside_root.txt nested under 'root', got %+v", tree.Grouped[0].Grouped)
+	}
+	// Verify a/bc and ab/c did not collide
+	aNode := tree.Grouped[1]
+	abNode := tree.Grouped[2]
+	if len(aNode.Grouped[0].Grouped) != 1 || aNode.Grouped[0].Grouped[0].Name != "in_a_bc.txt" {
+		t.Fatalf("expected in_a_bc.txt under a/bc, got %+v", aNode.Grouped[0].Grouped)
+	}
+	if len(abNode.Grouped[0].Grouped) != 1 || abNode.Grouped[0].Grouped[0].Name != "in_ab_c.txt" {
+		t.Fatalf("expected in_ab_c.txt under ab/c, got %+v", abNode.Grouped[0].Grouped)
 	}
 }
 
 func TestVideoView404DoesNotCrash(t *testing.T) {
 	mux, _ := setupTestServer(t)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/video/nonexistent.mp4", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/video/%2Fnonexistent.mp4", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", rec.Code)
-	}
-}
-
-func TestReadOnlyModeBlocksUpload(t *testing.T) {
-	mux, _ := setupTestServer(t)
-	SETTINGS.Set("readonly", "true", "readonly")
-
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/upload/", nil))
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", rec.Code)
 	}
 }
 
@@ -129,14 +326,16 @@ func TestHealthAndEmbeddedFrontend(t *testing.T) {
 	mux, _ := setupTestServer(t)
 
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Fatalf("health unexpected: %d %s", rec.Code, rec.Body.String())
 	}
 
-	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK || !strings.Contains(strings.ToLower(rec.Body.String()), "silo") {
-		t.Fatalf("frontend / unexpected: %d", rec.Code)
+	for _, p := range []string{"/", "/modern/", "/codrops/", "/themeforest/", "/classic/"} {
+		rec = httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(strings.ToLower(rec.Body.String()), "silo") {
+			t.Fatalf("frontend %s unexpected: %d", p, rec.Code)
+		}
 	}
 }
