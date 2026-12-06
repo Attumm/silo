@@ -434,5 +434,13 @@ curl -s "http://127.0.0.1:8000/content/%2Fmovies%2Fclip.srt?as=vtt"
 
 ---
 
-## Roadmap
-See [ROADMAP.md](./ROADMAP.md) for completed phases and upcoming milestones (automatic Let's Encrypt ACME and multi-peer federated redundancy).
+## TODO / High-Leverage Next Steps (100% Stdlib, Zero DB)
+
+All items below stay 100% Go standard library, require zero database, and preserve `silo`'s strictly read-only `Cache` model:
+
+- [ ] **Streaming On-the-Fly `.zip` Downloads (`GET /list/zip/`)**: Stream a `.zip` archive directly over `handleParameters()` using stdlib `archive/zip` (`zip.Store` — zero compression CPU, zero temp disk) so any folder or filtered search (`/list/zip/?dirs=photos&q=trip`) becomes a single-click download across both Local FS and S3.
+- [ ] **Bounded Layer-2 S3 Cache Eviction (`-s3-cache-total-mb`)**: Add a total disk-budget cap on `-s3-cache-dir` enforced inside the background `syncFiles` loop (pruning oldest/orphaned cached blobs by mtime so HTTP reads stay lock-free and side-effect-free).
+- [ ] **Stateless HMAC Expiring Share URLs (`?exp=<unix>&sig=<hmac>`) + Optional `-readkey`**: Optional `-readkey` (supporting HTTP Basic Auth + `X-API-Key` so Finder WebDAV, KOReader OPDS, and Podcast clients can authenticate on private instances), paired with stateless HMAC-SHA256 signed URLs derived from `-apikey` for 1-click temporary file/playlist sharing without a database.
+- [ ] **`ETag` / `304 Not Modified` on `/list/*` Feeds**: Emit `ETag: W/"<lastCycle>"` on `/list/`, `/list/rss/`, `/list/opds/`, `/list/xspf/`, and `/list/m3u/` and short-circuit `If-None-Match` with `304 Not Modified` so polling podcast/RSS clients and browsers consume near-zero bandwidth.
+- [ ] **Constant-Memory Streaming S3 Uploads & Cold-Cache Singleflight**: Use `UNSIGNED-PAYLOAD` (or temp-file spooling above 16 MB) in `S3Storage.Put` instead of buffering large uploads in RAM, and coalesce simultaneous cold Layer-2 S3 reads on the same key with a small mutex map.
+- [ ] **Automatic Let's Encrypt ACME (`-autocert-domain`) & Multi-Peer Federated Redundancy**: See [ROADMAP.md](./ROADMAP.md) for full architectural details.
