@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"math"
 	"math/rand"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +21,29 @@ import (
 	"unicode"
 )
 
-const subsonicAPIVersion = "1.16.1"
+const (
+	subsonicAPIVersion      = "1.16.1"
+	subsonicIgnoredArticles = "The El La Los Las Le Les"
+)
+
+var (
+	reDiscTrackPrefix = regexp.MustCompile(`^(\d{1,2})[-.](\d{1,3})(?:\s*[-._ ]\s*|\s+)`)
+	reTrackPrefix     = regexp.MustCompile(`^(\d{1,3})(?:\s*[-._ ]\s*|\s+)`)
+)
+
+func parseFilenameTrackDisc(name string) (int, int) {
+	base := strings.TrimSuffix(name, filepath.Ext(name))
+	if m := reDiscTrackPrefix.FindStringSubmatch(base); len(m) == 3 {
+		d, _ := strconv.Atoi(m[1])
+		t, _ := strconv.Atoi(m[2])
+		return d, t
+	}
+	if m := reTrackPrefix.FindStringSubmatch(base); len(m) == 2 {
+		t, _ := strconv.Atoi(m[1])
+		return 0, t
+	}
+	return 0, 0
+}
 
 func subsonicEncodeID(relPath string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(relPath))
@@ -58,6 +83,9 @@ func subsonicCheckAuth(r *http.Request) bool {
 		return true
 	}
 	_ = r.ParseForm()
+	if ak := r.FormValue("apiKey"); ak == apiKey {
+		return true
+	}
 	if p := r.FormValue("p"); p != "" {
 		if strings.HasPrefix(p, "enc:") {
 			if dec, err := hex.DecodeString(strings.TrimPrefix(p, "enc:")); err == nil {
@@ -78,37 +106,63 @@ func subsonicCheckAuth(r *http.Request) bool {
 }
 
 // ============================================================================
-// Subsonic XML / JSON Wire Structs
+// Subsonic 1.16.1 + OpenSubsonic XSD-Compliant Wire Structs
 // ============================================================================
 
 type subsonicEnvelope struct {
-	XMLName        xml.Name    `xml:"http://subsonic.org/restapi subsonic-response" json:"-"`
-	Status         string      `xml:"status,attr" json:"status"`
-	Version        string      `xml:"version,attr" json:"version"`
-	Type           string      `xml:"type,attr" json:"type"`
-	ServerVersion  string      `xml:"serverVersion,attr" json:"serverVersion"`
-	OpenSubsonic   bool        `xml:"openSubsonic,attr" json:"openSubsonic"`
-	Error          *subError   `xml:"error,omitempty" json:"error,omitempty"`
-	License        *subLicense `xml:"license,omitempty" json:"license,omitempty"`
-	Extensions     *subExts    `xml:"openSubsonicExtensions,omitempty" json:"openSubsonicExtensions,omitempty"`
-	MusicFolders   *subFolders `xml:"musicFolders,omitempty" json:"musicFolders,omitempty"`
-	Indexes        *subIndexes `xml:"indexes,omitempty" json:"indexes,omitempty"`
-	Artists        *subArtists `xml:"artists,omitempty" json:"artists,omitempty"`
-	Artist         *subArtist     `xml:"artist,omitempty" json:"artist,omitempty"`
-	Directory      *subDirectory  `xml:"directory,omitempty" json:"directory,omitempty"`
-	Album          *subAlbum   `xml:"album,omitempty" json:"album,omitempty"`
-	AlbumList      *subAlbums  `xml:"albumList,omitempty" json:"albumList,omitempty"`
-	AlbumList2     *subAlbums  `xml:"albumList2,omitempty" json:"albumList2,omitempty"`
-	RandomSongs    *subSongs   `xml:"randomSongs,omitempty" json:"randomSongs,omitempty"`
-	SongsByGenre   *subSongs   `xml:"songsByGenre,omitempty" json:"songsByGenre,omitempty"`
-	Genres         *subGenres  `xml:"genres,omitempty" json:"genres,omitempty"`
-	SearchResult2  *subSearch  `xml:"searchResult2,omitempty" json:"searchResult2,omitempty"`
-	SearchResult3  *subSearch  `xml:"searchResult3,omitempty" json:"searchResult3,omitempty"`
-	Song           *subChild   `xml:"song,omitempty" json:"song,omitempty"`
-	Starred        *subSearch  `xml:"starred,omitempty" json:"starred,omitempty"`
-	Starred2       *subSearch  `xml:"starred2,omitempty" json:"starred2,omitempty"`
-	Playlists      *subPLists  `xml:"playlists,omitempty" json:"playlists,omitempty"`
-	User           *subUser    `xml:"user,omitempty" json:"user,omitempty"`
+	XMLName       xml.Name        `xml:"http://subsonic.org/restapi subsonic-response" json:"-"`
+	Status        string          `xml:"status,attr" json:"status"`
+	Version       string          `xml:"version,attr" json:"version"`
+	Type          string          `xml:"type,attr,omitempty" json:"type,omitempty"`
+	ServerVersion string          `xml:"serverVersion,attr,omitempty" json:"serverVersion,omitempty"`
+	OpenSubsonic  bool            `xml:"openSubsonic,attr,omitempty" json:"openSubsonic,omitempty"`
+	Error         *subError       `xml:"error,omitempty" json:"error,omitempty"`
+	License       *subLicense     `xml:"license,omitempty" json:"license,omitempty"`
+	Extensions    *subExts        `xml:"openSubsonicExtensions,omitempty" json:"openSubsonicExtensions,omitempty"`
+	MusicFolders  *subFolders     `xml:"musicFolders,omitempty" json:"musicFolders,omitempty"`
+	Indexes       *subIndexes     `xml:"indexes,omitempty" json:"indexes,omitempty"`
+	Artists       *subArtistsID3  `xml:"artists,omitempty" json:"artists,omitempty"`
+	Artist        *subArtistID3   `xml:"artist,omitempty" json:"artist,omitempty"`
+	Directory     *subDirectory   `xml:"directory,omitempty" json:"directory,omitempty"`
+	Album         *subAlbumID3    `xml:"album,omitempty" json:"album,omitempty"`
+	AlbumList     *subAlbumListV1 `xml:"albumList,omitempty" json:"albumList,omitempty"`
+	AlbumList2    *subAlbumsID3   `xml:"albumList2,omitempty" json:"albumList2,omitempty"`
+	RandomSongs   *subSongs       `xml:"randomSongs,omitempty" json:"randomSongs,omitempty"`
+	SongsByGenre  *subSongs       `xml:"songsByGenre,omitempty" json:"songsByGenre,omitempty"`
+	Genres        *subGenres      `xml:"genres,omitempty" json:"genres,omitempty"`
+	SearchResult2 *subSearchV2    `xml:"searchResult2,omitempty" json:"searchResult2,omitempty"`
+	SearchResult3 *subSearchID3   `xml:"searchResult3,omitempty" json:"searchResult3,omitempty"`
+	Song          *subChild       `xml:"song,omitempty" json:"song,omitempty"`
+	Starred       *subSearchV2    `xml:"starred,omitempty" json:"starred,omitempty"`
+	Starred2      *subSearchID3   `xml:"starred2,omitempty" json:"starred2,omitempty"`
+	Playlists     *subPLists      `xml:"playlists,omitempty" json:"playlists,omitempty"`
+	User          *subUser        `xml:"user,omitempty" json:"user,omitempty"`
+	ScanStatus    *subScanStatus  `xml:"scanStatus,omitempty" json:"scanStatus,omitempty"`
+	ArtistInfo    *subArtistInfo  `xml:"artistInfo,omitempty" json:"artistInfo,omitempty"`
+	ArtistInfo2   *subArtistInfo  `xml:"artistInfo2,omitempty" json:"artistInfo2,omitempty"`
+	AlbumInfo     *subAlbumInfo   `xml:"albumInfo,omitempty" json:"albumInfo,omitempty"`
+	TopSongs      *subSongs       `xml:"topSongs,omitempty" json:"topSongs,omitempty"`
+	SimilarSongs  *subSongs       `xml:"similarSongs,omitempty" json:"similarSongs,omitempty"`
+	SimilarSongs2 *subSongs       `xml:"similarSongs2,omitempty" json:"similarSongs2,omitempty"`
+}
+
+type subScanStatus struct {
+	Scanning bool  `xml:"scanning,attr" json:"scanning"`
+	Count    int64 `xml:"count,attr,omitempty" json:"count,omitempty"`
+}
+
+type subArtistInfo struct {
+	Biography      string `xml:"biography,omitempty" json:"biography,omitempty"`
+	SmallImageURL  string `xml:"smallImageUrl,omitempty" json:"smallImageUrl,omitempty"`
+	MediumImageURL string `xml:"mediumImageUrl,omitempty" json:"mediumImageUrl,omitempty"`
+	LargeImageURL  string `xml:"largeImageUrl,omitempty" json:"largeImageUrl,omitempty"`
+}
+
+type subAlbumInfo struct {
+	Notes          string `xml:"notes,omitempty" json:"notes,omitempty"`
+	SmallImageURL  string `xml:"smallImageUrl,omitempty" json:"smallImageUrl,omitempty"`
+	MediumImageURL string `xml:"mediumImageUrl,omitempty" json:"mediumImageUrl,omitempty"`
+	LargeImageURL  string `xml:"largeImageUrl,omitempty" json:"largeImageUrl,omitempty"`
 }
 
 type subError struct {
@@ -134,64 +188,82 @@ type subFolders struct {
 }
 
 type subFolder struct {
-	ID   string `xml:"id,attr" json:"id"`
+	ID   int    `xml:"id,attr" json:"id"`
 	Name string `xml:"name,attr" json:"name"`
 }
 
 type subIndexes struct {
-	LastModified int64      `xml:"lastModified,attr" json:"lastModified"`
-	Indexes      []subIndex `xml:"index" json:"index"`
-	Children     []subChild `xml:"child,omitempty" json:"child,omitempty"`
+	LastModified    int64           `xml:"lastModified,attr" json:"lastModified"`
+	IgnoredArticles string          `xml:"ignoredArticles,attr" json:"ignoredArticles"`
+	Indexes         []subIndexGroup `xml:"index,omitempty" json:"index,omitempty"`
+	Children        []subChild      `xml:"child,omitempty" json:"child,omitempty"`
 }
 
-type subArtists struct {
-	Indexes []subIndex `xml:"index" json:"index"`
+type subIndexGroup struct {
+	Name    string           `xml:"name,attr" json:"name"`
+	Artists []subIndexArtist `xml:"artist,omitempty" json:"artist,omitempty"`
 }
 
-type subIndex struct {
-	Name    string      `xml:"name,attr" json:"name"`
-	Artists []subArtist `xml:"artist" json:"artist"`
+type subIndexArtist struct {
+	ID       string `xml:"id,attr" json:"id"`
+	Name     string `xml:"name,attr" json:"name"`
+	CoverArt string `xml:"-" json:"coverArt,omitempty"`
 }
 
-type subArtist struct {
-	ID         string     `xml:"id,attr" json:"id"`
-	Name       string     `xml:"name,attr" json:"name"`
-	AlbumCount int        `xml:"albumCount,attr" json:"albumCount"`
-	CoverArt   string     `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
-	Albums     []subAlbum `xml:"album,omitempty" json:"album,omitempty"`
+type subArtistsID3 struct {
+	IgnoredArticles string             `xml:"ignoredArticles,attr" json:"ignoredArticles"`
+	Indexes         []subIndexGroupID3 `xml:"index,omitempty" json:"index,omitempty"`
+}
+
+type subIndexGroupID3 struct {
+	Name    string         `xml:"name,attr" json:"name"`
+	Artists []subArtistID3 `xml:"artist,omitempty" json:"artist,omitempty"`
+}
+
+type subArtistID3 struct {
+	ID         string        `xml:"id,attr" json:"id"`
+	Name       string        `xml:"name,attr" json:"name"`
+	CoverArt   string        `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
+	AlbumCount int           `xml:"albumCount,attr" json:"albumCount"`
+	Albums     []subAlbumID3 `xml:"album,omitempty" json:"album,omitempty"`
 }
 
 type subDirectory struct {
 	ID       string     `xml:"id,attr" json:"id"`
 	Parent   string     `xml:"parent,attr,omitempty" json:"parent,omitempty"`
 	Name     string     `xml:"name,attr" json:"name"`
-	Children []subChild `xml:"child" json:"child"`
+	Children []subChild `xml:"child,omitempty" json:"child,omitempty"`
 }
 
-type subAlbums struct {
-	Albums []subAlbum `xml:"album" json:"album"`
+type subAlbumsID3 struct {
+	Albums []subAlbumID3 `xml:"album,omitempty" json:"album,omitempty"`
 }
 
-type subAlbum struct {
+type subAlbumListV1 struct {
+	Albums []subChild `xml:"album,omitempty" json:"album,omitempty"`
+}
+
+// subAlbumID3 conforms strictly to AlbumID3 + AlbumWithSongsID3 in subsonic-rest-api-1.16.1.xsd
+type subAlbumID3 struct {
 	ID        string     `xml:"id,attr" json:"id"`
-	Parent    string     `xml:"parent,attr,omitempty" json:"parent,omitempty"`
 	Name      string     `xml:"name,attr" json:"name"`
-	Title     string     `xml:"title,attr" json:"title"`
 	Artist    string     `xml:"artist,attr,omitempty" json:"artist,omitempty"`
 	ArtistID  string     `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
-	IsDir     bool       `xml:"isDir,attr" json:"isDir"`
 	CoverArt  string     `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	SongCount int        `xml:"songCount,attr" json:"songCount"`
+	Duration  int        `xml:"duration,attr" json:"duration"`
 	Created   string     `xml:"created,attr" json:"created"`
+	Year      int        `xml:"year,attr,omitempty" json:"year,omitempty"`
+	Genre     string     `xml:"genre,attr,omitempty" json:"genre,omitempty"`
 	Songs     []subChild `xml:"song,omitempty" json:"song,omitempty"`
 }
 
 type subSongs struct {
-	Songs []subChild `xml:"song" json:"song"`
+	Songs []subChild `xml:"song,omitempty" json:"song,omitempty"`
 }
 
 type subGenres struct {
-	Genres []subGenre `xml:"genre" json:"genre"`
+	Genres []subGenre `xml:"genre,omitempty" json:"genre,omitempty"`
 }
 
 type subGenre struct {
@@ -200,10 +272,16 @@ type subGenre struct {
 	Value      string `xml:",chardata" json:"value"`
 }
 
-type subSearch struct {
-	Artists []subArtist `xml:"artist,omitempty" json:"artist,omitempty"`
-	Albums  []subAlbum  `xml:"album,omitempty" json:"album,omitempty"`
-	Songs   []subChild  `xml:"song,omitempty" json:"song,omitempty"`
+type subSearchID3 struct {
+	Artists []subArtistID3 `xml:"artist,omitempty" json:"artist,omitempty"`
+	Albums  []subAlbumID3  `xml:"album,omitempty" json:"album,omitempty"`
+	Songs   []subChild     `xml:"song,omitempty" json:"song,omitempty"`
+}
+
+type subSearchV2 struct {
+	Artists []subIndexArtist `xml:"artist,omitempty" json:"artist,omitempty"`
+	Albums  []subChild       `xml:"album,omitempty" json:"album,omitempty"`
+	Songs   []subChild       `xml:"song,omitempty" json:"song,omitempty"`
 }
 
 type subPLists struct {
@@ -213,11 +291,18 @@ type subPLists struct {
 type subUser struct {
 	Username            string `xml:"username,attr" json:"username"`
 	ScrobblingEnabled   bool   `xml:"scrobblingEnabled,attr" json:"scrobblingEnabled"`
+	AdminRole           bool   `xml:"adminRole,attr" json:"adminRole"`
+	SettingsRole        bool   `xml:"settingsRole,attr" json:"settingsRole"`
 	DownloadRole        bool   `xml:"downloadRole,attr" json:"downloadRole"`
-	StreamRole          bool   `xml:"streamRole,attr" json:"streamRole"`
 	UploadRole          bool   `xml:"uploadRole,attr" json:"uploadRole"`
 	PlaylistRole        bool   `xml:"playlistRole,attr" json:"playlistRole"`
+	CoverArtRole        bool   `xml:"coverArtRole,attr" json:"coverArtRole"`
+	CommentRole         bool   `xml:"commentRole,attr" json:"commentRole"`
 	PodcastRole         bool   `xml:"podcastRole,attr" json:"podcastRole"`
+	StreamRole          bool   `xml:"streamRole,attr" json:"streamRole"`
+	JukeboxRole         bool   `xml:"jukeboxRole,attr" json:"jukeboxRole"`
+	ShareRole           bool   `xml:"shareRole,attr" json:"shareRole"`
+	VideoConversionRole bool   `xml:"videoConversionRole,attr" json:"videoConversionRole"`
 }
 
 type subChild struct {
@@ -226,16 +311,24 @@ type subChild struct {
 	IsDir       bool   `xml:"isDir,attr" json:"isDir"`
 	Title       string `xml:"title,attr" json:"title"`
 	Album       string `xml:"album,attr,omitempty" json:"album,omitempty"`
-	AlbumID     string `xml:"albumId,attr,omitempty" json:"albumId,omitempty"`
 	Artist      string `xml:"artist,attr,omitempty" json:"artist,omitempty"`
-	ArtistID    string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
+	Track       int    `xml:"track,attr,omitempty" json:"track,omitempty"`
+	Year        int    `xml:"year,attr,omitempty" json:"year,omitempty"`
+	Genre       string `xml:"genre,attr,omitempty" json:"genre,omitempty"`
 	CoverArt    string `xml:"coverArt,attr,omitempty" json:"coverArt,omitempty"`
 	Size        int64  `xml:"size,attr,omitempty" json:"size,omitempty"`
 	ContentType string `xml:"contentType,attr,omitempty" json:"contentType,omitempty"`
 	Suffix      string `xml:"suffix,attr,omitempty" json:"suffix,omitempty"`
+	Duration    int    `xml:"duration,attr,omitempty" json:"duration,omitempty"`
+	BitRate     int    `xml:"bitRate,attr,omitempty" json:"bitRate,omitempty"`
 	Path        string `xml:"path,attr,omitempty" json:"path,omitempty"`
-	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
+	IsVideo     bool   `xml:"isVideo,attr,omitempty" json:"isVideo,omitempty"`
+	DiscNumber  int    `xml:"discNumber,attr,omitempty" json:"discNumber,omitempty"`
 	Created     string `xml:"created,attr,omitempty" json:"created,omitempty"`
+	AlbumID     string `xml:"albumId,attr,omitempty" json:"albumId,omitempty"`
+	ArtistID    string `xml:"artistId,attr,omitempty" json:"artistId,omitempty"`
+	Type        string `xml:"type,attr,omitempty" json:"type,omitempty"`
+	rawName     string `xml:"-" json:"-"`
 }
 
 func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope) {
@@ -243,18 +336,14 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 		env.Status = "ok"
 	}
 	env.Version = subsonicAPIVersion
-	env.Type = "silo"
-	env.ServerVersion = "1.0.0"
-	env.OpenSubsonic = true
 
 	format := strings.ToLower(r.FormValue("f"))
 	if format == "json" || format == "jsonp" {
-		// In OpenSubsonic JSON, OpenSubsonicExtensions array serializes directly
-		payload := map[string]any{
-			"subsonic-response": env,
-		}
+		env.Type = "silo"
+		env.ServerVersion = "1.0.0"
+		env.OpenSubsonic = true
+		payload := map[string]any{"subsonic-response": env}
 		if env.Extensions != nil {
-			// Flatten openSubsonicExtensions wrapper in JSON per OpenSubsonic spec
 			raw, _ := json.Marshal(env)
 			var m map[string]any
 			_ = json.Unmarshal(raw, &m)
@@ -278,6 +367,9 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 		return
 	}
 
+	env.Type = "silo"
+	env.ServerVersion = "1.0.0"
+	env.OpenSubsonic = true
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	w.Write([]byte(xml.Header))
@@ -320,34 +412,43 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 	case "getOpenSubsonicExtensions":
 		writeSubsonic(w, r, subsonicEnvelope{
 			Extensions: &subExts{
-				Items: []subExt{{Name: "formPost", Versions: []int{1}}},
+				Items: []subExt{
+					{Name: "formPost", Versions: []int{1}},
+					{Name: "apiKeyAuthentication", Versions: []int{1}},
+				},
 			},
 		})
 	case "getMusicFolders":
 		writeSubsonic(w, r, subsonicEnvelope{
 			MusicFolders: &subFolders{
-				Folders: []subFolder{{ID: "1", Name: "Silo Library"}},
+				Folders: []subFolder{{ID: 1, Name: "Silo Library"}},
 			},
 		})
 	case "getIndexes":
 		idx, rootTracks := buildSubsonicIndexes()
 		writeSubsonic(w, r, subsonicEnvelope{
 			Indexes: &subIndexes{
-				LastModified: int64(Cache.LastCycleSec()),
-				Indexes:      idx,
-				Children:     rootTracks,
+				LastModified:    int64(Cache.LastCycleSec()),
+				IgnoredArticles: subsonicIgnoredArticles,
+				Indexes:         idx,
+				Children:        rootTracks,
 			},
 		})
 	case "getArtists":
-		idx, _ := buildSubsonicIndexes()
-		writeSubsonic(w, r, subsonicEnvelope{Artists: &subArtists{Indexes: idx}})
+		idxID3 := buildSubsonicArtistsID3()
+		writeSubsonic(w, r, subsonicEnvelope{
+			Artists: &subArtistsID3{
+				IgnoredArticles: subsonicIgnoredArticles,
+				Indexes:         idxID3,
+			},
+		})
 	case "getArtist":
 		rel, ok := subsonicDecodeID(r.FormValue("id"))
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Artist not found")
 			return
 		}
-		art, ok := buildSubsonicArtist(rel)
+		art, ok := buildSubsonicArtistID3(rel)
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Artist not found")
 			return
@@ -371,19 +472,33 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			writeSubsonicErr(w, r, 70, "Album not found")
 			return
 		}
-		alb, ok := buildSubsonicAlbum(rel, true)
+		alb, ok := buildSubsonicAlbumID3(rel, true)
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Album not found")
 			return
 		}
 		writeSubsonic(w, r, subsonicEnvelope{Album: &alb})
-	case "getAlbumList", "getAlbumList2":
-		albums := buildSubsonicAlbumList(r)
-		if action == "getAlbumList2" {
-			writeSubsonic(w, r, subsonicEnvelope{AlbumList2: &subAlbums{Albums: albums}})
-		} else {
-			writeSubsonic(w, r, subsonicEnvelope{AlbumList: &subAlbums{Albums: albums}})
+	case "getAlbumList2":
+		albums := buildSubsonicAlbumListID3(r)
+		writeSubsonic(w, r, subsonicEnvelope{AlbumList2: &subAlbumsID3{Albums: albums}})
+	case "getAlbumList":
+		albums := buildSubsonicAlbumListID3(r)
+		v1 := make([]subChild, 0, len(albums))
+		for _, a := range albums {
+			v1 = append(v1, subChild{
+				ID:       a.ID,
+				Parent:   a.ArtistID,
+				IsDir:    true,
+				Title:    a.Name,
+				Album:    a.Name,
+				Artist:   a.Artist,
+				CoverArt: a.CoverArt,
+				Year:     a.Year,
+				Genre:    a.Genre,
+				Created:  a.Created,
+			})
 		}
+		writeSubsonic(w, r, subsonicEnvelope{AlbumList: &subAlbumListV1{Albums: v1}})
 	case "getRandomSongs":
 		size := 20
 		if n, err := strconv.Atoi(r.FormValue("size")); err == nil && n > 0 {
@@ -396,20 +511,39 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeSubsonic(w, r, subsonicEnvelope{RandomSongs: &subSongs{Songs: songs}})
 	case "getGenres":
-		songs := collectAllSubsonicSongs("")
-		writeSubsonic(w, r, subsonicEnvelope{
-			Genres: &subGenres{Genres: []subGenre{{Value: "Library", SongCount: len(songs), AlbumCount: 1}}},
-		})
+		genres := buildSubsonicGenres()
+		writeSubsonic(w, r, subsonicEnvelope{Genres: &subGenres{Genres: genres}})
 	case "getSongsByGenre":
-		songs := collectAllSubsonicSongs("")
-		writeSubsonic(w, r, subsonicEnvelope{SongsByGenre: &subSongs{Songs: songs}})
-	case "search2", "search3":
-		res := runSubsonicSearch(r)
-		if action == "search3" {
-			writeSubsonic(w, r, subsonicEnvelope{SearchResult3: &res})
-		} else {
-			writeSubsonic(w, r, subsonicEnvelope{SearchResult2: &res})
+		want := strings.ToLower(strings.TrimSpace(r.FormValue("genre")))
+		all := collectAllSubsonicSongs("")
+		var filtered []subChild
+		for _, s := range all {
+			if want == "" || strings.EqualFold(s.Genre, want) || (want == "library" && s.Genre == "") {
+				filtered = append(filtered, s)
+			}
 		}
+		writeSubsonic(w, r, subsonicEnvelope{SongsByGenre: &subSongs{Songs: filtered}})
+	case "search3":
+		res := runSubsonicSearchID3(r)
+		writeSubsonic(w, r, subsonicEnvelope{SearchResult3: &res})
+	case "search2":
+		id3Res := runSubsonicSearchID3(r)
+		v2 := subSearchV2{Songs: id3Res.Songs}
+		for _, a := range id3Res.Artists {
+			v2.Artists = append(v2.Artists, subIndexArtist{ID: a.ID, Name: a.Name, CoverArt: a.CoverArt})
+		}
+		for _, alb := range id3Res.Albums {
+			v2.Albums = append(v2.Albums, subChild{
+				ID:       alb.ID,
+				Parent:   alb.ArtistID,
+				IsDir:    true,
+				Title:    alb.Name,
+				Album:    alb.Name,
+				Artist:   alb.Artist,
+				CoverArt: alb.CoverArt,
+			})
+		}
+		writeSubsonic(w, r, subsonicEnvelope{SearchResult2: &v2})
 	case "getSong":
 		rel, ok := subsonicDecodeID(r.FormValue("id"))
 		if !ok {
@@ -447,13 +581,10 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		serveFileFromStorage(w, r, artFile)
-	case "getStarred", "getStarred2":
-		empty := &subSearch{}
-		if action == "getStarred2" {
-			writeSubsonic(w, r, subsonicEnvelope{Starred2: empty})
-		} else {
-			writeSubsonic(w, r, subsonicEnvelope{Starred: empty})
-		}
+	case "getStarred2":
+		writeSubsonic(w, r, subsonicEnvelope{Starred2: &subSearchID3{}})
+	case "getStarred":
+		writeSubsonic(w, r, subsonicEnvelope{Starred: &subSearchV2{}})
 	case "getPlaylists":
 		writeSubsonic(w, r, subsonicEnvelope{Playlists: &subPLists{}})
 	case "getUser":
@@ -470,9 +601,35 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 				ScrobblingEnabled: false,
 				DownloadRole:      true,
 				StreamRole:        true,
+				CoverArtRole:      true,
 				UploadRole:        SETTINGS.Get("readonly") != "true",
 			},
 		})
+	case "getScanStatus":
+		writeSubsonic(w, r, subsonicEnvelope{
+			ScanStatus: &subScanStatus{Scanning: false, Count: int64(Cache.Length())},
+		})
+	case "getArtistInfo":
+		writeSubsonic(w, r, subsonicEnvelope{ArtistInfo: &subArtistInfo{}})
+	case "getArtistInfo2":
+		writeSubsonic(w, r, subsonicEnvelope{ArtistInfo2: &subArtistInfo{}})
+	case "getAlbumInfo", "getAlbumInfo2":
+		writeSubsonic(w, r, subsonicEnvelope{AlbumInfo: &subAlbumInfo{}})
+	case "getTopSongs":
+		artistQuery := strings.TrimSpace(r.FormValue("artist"))
+		songs := collectAllSubsonicSongs(artistQuery)
+		count := 20
+		if n, err := strconv.Atoi(r.FormValue("count")); err == nil && n > 0 {
+			count = n
+		}
+		if len(songs) > count {
+			songs = songs[:count]
+		}
+		writeSubsonic(w, r, subsonicEnvelope{TopSongs: &subSongs{Songs: songs}})
+	case "getSimilarSongs":
+		writeSubsonic(w, r, subsonicEnvelope{SimilarSongs: &subSongs{}})
+	case "getSimilarSongs2":
+		writeSubsonic(w, r, subsonicEnvelope{SimilarSongs2: &subSongs{}})
 	case "scrobble", "star", "unstar", "setRating", "savePlayQueue", "getPlayQueue":
 		writeSubsonic(w, r, subsonicEnvelope{})
 	default:
@@ -481,33 +638,78 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 // ============================================================================
-// Cache -> Subsonic Projection Helpers
+// Cache -> Subsonic Projection Helpers (N-Level Folders + Real Tags + Art)
 // ============================================================================
+
+func resolveArtistAndAlbumFromDirs(dirs []string) (artistName, artistRel, albumName, albumRel string) {
+	switch len(dirs) {
+	case 0:
+		return "Silo", "/", "Silo", "/"
+	case 1:
+		rel := "/" + dirs[0]
+		return dirs[0], rel, dirs[0], rel
+	default:
+		artDirs := dirs[:len(dirs)-1]
+		return dirs[len(dirs)-2], "/" + strings.Join(artDirs, "/"), dirs[len(dirs)-1], "/" + strings.Join(dirs, "/")
+	}
+}
 
 func fileToSubChild(f *File) subChild {
 	rel := f.relativePath()
 	id := subsonicEncodeID(rel)
-	parentRel := path.Dir(strings.TrimRight(rel, "/"))
-	parentID := "1"
-	albumName := "Silo"
-	artistName := "Silo"
-	artistID := "1"
-
 	dirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-	if len(dirs) > 0 {
-		artistName = dirs[0]
-		artistID = subsonicEncodeID("/" + dirs[0])
-		albumName = dirs[len(dirs)-1]
-		parentID = subsonicEncodeID(parentRel)
+	artistName, artistRel, albumName, albumRel := resolveArtistAndAlbumFromDirs(dirs)
+
+	parentID := "1"
+	artistID := "1"
+	if albumRel != "/" {
+		parentID = subsonicEncodeID(albumRel)
+	}
+	if artistRel != "/" {
+		artistID = subsonicEncodeID(artistRel)
 	}
 
+	disc, track := parseFilenameTrackDisc(f.Name)
 	title := strings.TrimSuffix(f.Name, filepath.Ext(f.Name))
 	if f.IsDir {
 		title = f.Name
 	}
-	if f.Meta != nil && f.Meta.Title != "" {
-		title = f.Meta.Title
+
+	var year, dur, br int
+	var genre string
+	if f.Meta != nil {
+		if f.Meta.Title != "" {
+			title = f.Meta.Title
+		}
+		if f.Meta.Artist != "" {
+			artistName = f.Meta.Artist
+		}
+		if f.Meta.Album != "" {
+			albumName = f.Meta.Album
+		}
+		if f.Meta.Genre != "" {
+			genre = f.Meta.Genre
+		}
+		if f.Meta.Track > 0 {
+			track = f.Meta.Track
+		}
+		if f.Meta.Disc > 0 {
+			disc = f.Meta.Disc
+		}
+		if f.Meta.Year > 0 {
+			year = f.Meta.Year
+		}
+		if f.Meta.DurationSec > 0 {
+			dur = int(math.Round(f.Meta.DurationSec))
+			if dur == 0 {
+				dur = 1
+			}
+		}
+		if f.Meta.BitrateKbps > 0 {
+			br = f.Meta.BitrateKbps
+		}
 	}
+
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Name)), ".")
 	created := time.Unix(f.ModDate, 0).UTC().Format(time.RFC3339)
 
@@ -520,67 +722,201 @@ func fileToSubChild(f *File) subChild {
 		AlbumID:     parentID,
 		Artist:      artistName,
 		ArtistID:    artistID,
+		Track:       track,
+		DiscNumber:  disc,
+		Year:        year,
+		Genre:       genre,
+		Duration:    dur,
+		BitRate:     br,
 		Size:        f.Size,
 		ContentType: f.ContentType,
 		Suffix:      ext,
 		Path:        strings.TrimLeft(rel, "/"),
 		Type:        "music",
 		Created:     created,
+		rawName:     f.Name,
 	}
-	if findCoverArtInCache(parentRel) != nil {
-		ch.CoverArt = parentID
+
+	// Only set CoverArt when an embedded sidecar or folder cover image actually exists!
+	if !f.IsDir {
+		if findCoverArtInCache(rel) != nil {
+			ch.CoverArt = id
+		}
+	} else if findCoverArtInCache(rel) != nil {
+		ch.CoverArt = id
 	}
 	return ch
 }
 
+func sortSubsonicTracks(songs []subChild) {
+	sort.Slice(songs, func(i, j int) bool {
+		if songs[i].DiscNumber != songs[j].DiscNumber {
+			return songs[i].DiscNumber < songs[j].DiscNumber
+		}
+		if songs[i].Track != songs[j].Track {
+			if songs[i].Track == 0 {
+				return false
+			}
+			if songs[j].Track == 0 {
+				return true
+			}
+			return songs[i].Track < songs[j].Track
+		}
+		return strings.ToLower(songs[i].rawName) < strings.ToLower(songs[j].rawName)
+	})
+}
+
 func findCoverArtInCache(rel string) *File {
-	if f, ok := Cache.Get(rel); ok && !f.IsDir && strings.HasPrefix(f.ContentType, "image/") {
-		return f
+	if f, ok := Cache.Get(rel); ok {
+		if !f.IsDir && strings.HasPrefix(f.ContentType, "image/") && !strings.HasSuffix(f.Name, coverSidecarSuffix) {
+			return f
+		}
+		if !f.IsDir {
+			if f.Meta != nil && f.Meta.CoverArt != "" {
+				if art, ok := Cache.Get(f.Meta.CoverArt); ok && !art.IsDir {
+					return art
+				}
+				// Support sidecar .cover.jpg on LocalStorage (hidden from Cache by walkDir)
+				if f.AbsPath != "" {
+					cp := f.fullPath() + coverSidecarSuffix
+					if st, err := os.Stat(cp); err == nil && !st.IsDir() {
+						return &File{Name: f.Name + coverSidecarSuffix, Size: st.Size(), AbsPath: f.AbsPath, RelPath: f.RelPath, ContentType: "image/jpeg", ModDate: st.ModTime().Unix(), StorageKey: cp}
+					}
+				}
+				// Support sidecar .cover.jpg on S3Storage (hidden from Cache by walkBucket)
+				s3CoverKey := strings.TrimLeft(f.Meta.CoverArt, "/")
+				return &File{Name: path.Base(s3CoverKey), RelPath: path.Dir(f.Meta.CoverArt), ContentType: "image/jpeg", ModDate: f.ModDate, StorageKey: s3CoverKey}
+			}
+			rel = path.Dir(rel)
+		}
 	}
-	dirRel := rel
-	if f, ok := Cache.Get(rel); ok && !f.IsDir {
-		dirRel = path.Dir(rel)
-	}
+
+	// Search directory for standard cover filenames or first track's extracted cover
 	for _, cand := range []string{"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "front.jpg"} {
-		if img, ok := Cache.Get(path.Join(dirRel, cand)); ok && !img.IsDir {
+		if img, ok := Cache.Get(path.Join(rel, cand)); ok && !img.IsDir {
 			return img
+		}
+	}
+	// Check if any audio track in this directory has Meta.CoverArt
+	wantDirs := removeEmpty(strings.Split(rel, "/"))
+	Cache.Mu.RLock()
+	defer Cache.Mu.RUnlock()
+	for _, item := range Cache.Items {
+		if !isAudioFile(item) || item.Meta == nil || item.Meta.CoverArt == "" {
+			continue
+		}
+		itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
+		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
+			if art, has := Cache.Items[item.Meta.CoverArt]; has && !art.IsDir {
+				return art
+			}
+			if item.AbsPath != "" {
+				cp := item.fullPath() + coverSidecarSuffix
+				if st, err := os.Stat(cp); err == nil && !st.IsDir() {
+					return &File{Name: item.Name + coverSidecarSuffix, Size: st.Size(), AbsPath: item.AbsPath, RelPath: item.RelPath, ContentType: "image/jpeg", ModDate: st.ModTime().Unix()}
+				}
+			}
+			s3CoverKey := strings.TrimLeft(item.Meta.CoverArt, "/")
+			return &File{Name: path.Base(s3CoverKey), RelPath: path.Dir(item.Meta.CoverArt), ContentType: "image/jpeg", ModDate: item.ModDate, StorageKey: s3CoverKey}
 		}
 	}
 	return nil
 }
 
-func buildSubsonicIndexes() ([]subIndex, []subChild) {
-	var topDirs []*File
-	var rootAudio []subChild
+// collectAlbumDirs finds every directory in Cache that directly contains >= 1 audio file.
+func collectAlbumDirs() []string {
+	dirSet := make(map[string]bool)
+	Cache.Mu.RLock()
+	for _, f := range Cache.Items {
+		if isAudioFile(f) {
+			dirSet[path.Dir(f.relativePath())] = true
+		}
+	}
+	Cache.Mu.RUnlock()
+	out := make([]string, 0, len(dirSet))
+	for d := range dirSet {
+		out = append(out, d)
+	}
+	sort.Strings(out)
+	return out
+}
 
+// collectArtistDirs maps artist directory paths (parent of album dirs, or album dir itself at depth 1) -> child album rels.
+func collectArtistDirs() map[string][]string {
+	albumDirs := collectAlbumDirs()
+	byArtist := make(map[string][]string)
+	for _, albRel := range albumDirs {
+		if albRel == "/" {
+			continue
+		}
+		segs := removeEmpty(strings.Split(albRel, "/"))
+		var artRel string
+		if len(segs) == 1 {
+			artRel = "/" + segs[0]
+		} else {
+			artRel = "/" + strings.Join(segs[:len(segs)-1], "/")
+		}
+		byArtist[artRel] = append(byArtist[artRel], albRel)
+	}
+	return byArtist
+}
+
+func indexLetterFor(name string) string {
+	r := []rune(strings.ToUpper(strings.TrimSpace(name)))
+	if len(r) > 0 && unicode.IsLetter(r[0]) {
+		return string(r[0])
+	}
+	return "#"
+}
+
+// artistDisplayName returns the canonical Meta.Artist from tracks inside albRels if available,
+// falling back to the folder's base name.
+func artistDisplayName(artRel string, albRels []string) string {
+	Cache.Mu.RLock()
+	defer Cache.Mu.RUnlock()
+	for _, albRel := range albRels {
+		wantDirs := removeEmpty(strings.Split(albRel, "/"))
+		for _, f := range Cache.Items {
+			if !isAudioFile(f) || f.Meta == nil || f.Meta.Artist == "" {
+				continue
+			}
+			itemDirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
+			if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
+				return f.Meta.Artist
+			}
+		}
+	}
+	return path.Base(artRel)
+}
+
+func buildSubsonicIndexes() ([]subIndexGroup, []subChild) {
+	var rootFiles []*File
 	Cache.Mu.RLock()
 	for _, f := range Cache.Items {
 		dirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-		if len(dirs) == 0 {
-			if f.IsDir {
-				topDirs = append(topDirs, f)
-			} else if isAudioFile(f) {
-				rootAudio = append(rootAudio, fileToSubChild(f))
-			}
+		if len(dirs) == 0 && isAudioFile(f) {
+			rootFiles = append(rootFiles, f)
 		}
 	}
 	Cache.Mu.RUnlock()
 
-	byLetter := make(map[string][]subArtist)
-	for _, d := range topDirs {
-		r := []rune(strings.ToUpper(d.Name))
-		letter := "#"
-		if len(r) > 0 && unicode.IsLetter(r[0]) {
-			letter = string(r[0])
+	rootAudio := make([]subChild, 0, len(rootFiles))
+	for _, f := range rootFiles {
+		rootAudio = append(rootAudio, fileToSubChild(f))
+	}
+	sortSubsonicTracks(rootAudio)
+
+	byArtist := collectArtistDirs()
+	byLetter := make(map[string][]subIndexArtist)
+	for artRel, albRels := range byArtist {
+		name := artistDisplayName(artRel, albRels)
+		id := subsonicEncodeID(artRel)
+		entry := subIndexArtist{ID: id, Name: name}
+		if findCoverArtInCache(artRel) != nil {
+			entry.CoverArt = id
 		}
-		rel := d.relativePath()
-		id := subsonicEncodeID(rel)
-		byLetter[letter] = append(byLetter[letter], subArtist{
-			ID:         id,
-			Name:       d.Name,
-			AlbumCount: 1,
-			CoverArt:   id,
-		})
+		letter := indexLetterFor(name)
+		byLetter[letter] = append(byLetter[letter], entry)
 	}
 
 	letters := make([]string, 0, len(byLetter))
@@ -589,56 +925,93 @@ func buildSubsonicIndexes() ([]subIndex, []subChild) {
 	}
 	sort.Strings(letters)
 
-	out := make([]subIndex, 0, len(letters))
+	out := make([]subIndexGroup, 0, len(letters))
 	for _, k := range letters {
 		arts := byLetter[k]
-		sort.Slice(arts, func(i, j int) bool { return arts[i].Name < arts[j].Name })
-		out = append(out, subIndex{Name: k, Artists: arts})
+		sort.Slice(arts, func(i, j int) bool { return strings.ToLower(arts[i].Name) < strings.ToLower(arts[j].Name) })
+		out = append(out, subIndexGroup{Name: k, Artists: arts})
 	}
-	sort.Slice(rootAudio, func(i, j int) bool { return rootAudio[i].Title < rootAudio[j].Title })
 	return out, rootAudio
 }
 
-func buildSubsonicArtist(rel string) (subArtist, bool) {
+func buildSubsonicArtistsID3() []subIndexGroupID3 {
+	byArtist := collectArtistDirs()
+	byLetter := make(map[string][]subArtistID3)
+	for artRel, albums := range byArtist {
+		name := artistDisplayName(artRel, albums)
+		id := subsonicEncodeID(artRel)
+		entry := subArtistID3{
+			ID:         id,
+			Name:       name,
+			AlbumCount: len(albums),
+		}
+		if findCoverArtInCache(artRel) != nil {
+			entry.CoverArt = id
+		}
+		letter := indexLetterFor(name)
+		byLetter[letter] = append(byLetter[letter], entry)
+	}
+
+	letters := make([]string, 0, len(byLetter))
+	for k := range byLetter {
+		letters = append(letters, k)
+	}
+	sort.Strings(letters)
+
+	out := make([]subIndexGroupID3, 0, len(letters))
+	for _, k := range letters {
+		arts := byLetter[k]
+		sort.Slice(arts, func(i, j int) bool { return strings.ToLower(arts[i].Name) < strings.ToLower(arts[j].Name) })
+		out = append(out, subIndexGroupID3{Name: k, Artists: arts})
+	}
+	return out
+}
+
+func buildSubsonicArtistID3(rel string) (subArtistID3, bool) {
 	if rel == "/" {
-		alb, _ := buildSubsonicAlbum("/", false)
-		return subArtist{ID: "1", Name: "Silo Library", AlbumCount: 1, Albums: []subAlbum{alb}}, true
+		alb, _ := buildSubsonicAlbumID3("/", false)
+		return subArtistID3{ID: "1", Name: "Silo Library", AlbumCount: 1, Albums: []subAlbumID3{alb}}, true
 	}
 	d, ok := Cache.Get(rel)
 	if !ok || !d.IsDir {
-		return subArtist{}, false
+		return subArtistID3{}, false
 	}
-	var albums []subAlbum
-	if selfAlb, ok := buildSubsonicAlbum(rel, false); ok && selfAlb.SongCount > 0 {
-		albums = append(albums, selfAlb)
-	}
-	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	Cache.Mu.RLock()
-	var subDirs []*File
-	for _, f := range Cache.Items {
-		if !f.IsDir {
-			continue
-		}
-		itemDirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			subDirs = append(subDirs, f)
+
+	byArtist := collectArtistDirs()
+	albRels := byArtist[rel]
+	if len(albRels) == 0 {
+		// Also find any descendant album dirs under rel for deep hierarchies
+		prefix := rel + "/"
+		for _, cand := range collectAlbumDirs() {
+			if cand == rel || strings.HasPrefix(cand, prefix) {
+				albRels = append(albRels, cand)
+			}
 		}
 	}
-	Cache.Mu.RUnlock()
-	for _, sd := range subDirs {
-		if alb, ok := buildSubsonicAlbum(sd.relativePath(), false); ok {
+
+	var albums []subAlbumID3
+	for _, ar := range albRels {
+		if alb, ok := buildSubsonicAlbumID3(ar, false); ok && alb.SongCount > 0 {
 			albums = append(albums, alb)
 		}
 	}
 	sort.Slice(albums, func(i, j int) bool { return albums[i].Name < albums[j].Name })
+
 	id := subsonicEncodeID(rel)
-	return subArtist{
+	dispName := artistDisplayName(rel, albRels)
+	if dispName == "" {
+		dispName = d.Name
+	}
+	art := subArtistID3{
 		ID:         id,
-		Name:       d.Name,
+		Name:       dispName,
 		AlbumCount: len(albums),
-		CoverArt:   id,
 		Albums:     albums,
-	}, true
+	}
+	if findCoverArtInCache(rel) != nil {
+		art.CoverArt = id
+	}
+	return art, true
 }
 
 func buildSubsonicDirectory(rel string) (subDirectory, bool) {
@@ -661,51 +1034,60 @@ func buildSubsonicDirectory(rel string) (subDirectory, bool) {
 	}
 
 	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	var children []subChild
+	var dirFiles []*File
+	var trackFiles []*File
 	Cache.Mu.RLock()
 	for _, item := range Cache.Items {
 		itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
 		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			if item.IsDir || isAudioFile(item) {
-				children = append(children, fileToSubChild(item))
+			if item.IsDir {
+				dirFiles = append(dirFiles, item)
+			} else if isAudioFile(item) {
+				trackFiles = append(trackFiles, item)
 			}
 		}
 	}
 	Cache.Mu.RUnlock()
 
-	sort.Slice(children, func(i, j int) bool {
-		if children[i].IsDir != children[j].IsDir {
-			return children[i].IsDir
-		}
-		return strings.ToLower(children[i].Title) < strings.ToLower(children[j].Title)
-	})
+	subDirs := make([]subChild, 0, len(dirFiles))
+	for _, item := range dirFiles {
+		subDirs = append(subDirs, fileToSubChild(item))
+	}
+	tracks := make([]subChild, 0, len(trackFiles))
+	for _, item := range trackFiles {
+		tracks = append(tracks, fileToSubChild(item))
+	}
+
+	sort.Slice(subDirs, func(i, j int) bool { return strings.ToLower(subDirs[i].Title) < strings.ToLower(subDirs[j].Title) })
+	sortSubsonicTracks(tracks)
+	children := append(subDirs, tracks...)
 	return subDirectory{ID: id, Parent: parentID, Name: name, Children: children}, true
 }
 
-func buildSubsonicAlbum(rel string, includeSongs bool) (subAlbum, bool) {
+func buildSubsonicAlbumID3(rel string, includeSongs bool) (subAlbumID3, bool) {
 	name := "Root Tracks"
 	id := "1"
-	artist := "Silo"
-	artistID := "1"
 	modUnix := time.Now().Unix()
+
+	segs := removeEmpty(strings.Split(rel, "/"))
+	artist, artistRel, albumFromDir, _ := resolveArtistAndAlbumFromDirs(segs)
+	artistID := "1"
+	if artistRel != "/" {
+		artistID = subsonicEncodeID(artistRel)
+	}
 
 	if rel != "/" {
 		d, ok := Cache.Get(rel)
 		if !ok || !d.IsDir {
-			return subAlbum{}, false
+			return subAlbumID3{}, false
 		}
-		name = d.Name
+		name = albumFromDir
 		id = subsonicEncodeID(rel)
 		modUnix = d.ModDate
-		parts := removeEmpty(strings.Split(rel, "/"))
-		if len(parts) > 0 {
-			artist = parts[0]
-			artistID = subsonicEncodeID("/" + parts[0])
-		}
 	}
 
 	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	var songs []subChild
+	var matchedFiles []*File
 	Cache.Mu.RLock()
 	for _, f := range Cache.Items {
 		if !isAudioFile(f) {
@@ -713,21 +1095,45 @@ func buildSubsonicAlbum(rel string, includeSongs bool) (subAlbum, bool) {
 		}
 		itemDirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
 		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			songs = append(songs, fileToSubChild(f))
+			matchedFiles = append(matchedFiles, f)
 		}
 	}
 	Cache.Mu.RUnlock()
-	sort.Slice(songs, func(i, j int) bool { return songs[i].Title < songs[j].Title })
 
-	alb := subAlbum{
+	var songs []subChild
+	totalDuration := 0
+	albumYear := 0
+	albumGenre := ""
+	for _, f := range matchedFiles {
+		ch := fileToSubChild(f)
+		totalDuration += ch.Duration
+		if albumYear == 0 && ch.Year > 0 {
+			albumYear = ch.Year
+		}
+		if albumGenre == "" && ch.Genre != "" {
+			albumGenre = ch.Genre
+		}
+		if f.Meta != nil {
+			if f.Meta.Album != "" {
+				name = f.Meta.Album
+			}
+			if f.Meta.Artist != "" {
+				artist = f.Meta.Artist
+			}
+		}
+		songs = append(songs, ch)
+	}
+	sortSubsonicTracks(songs)
+
+	alb := subAlbumID3{
 		ID:        id,
-		Parent:    artistID,
 		Name:      name,
-		Title:     name,
 		Artist:    artist,
 		ArtistID:  artistID,
-		IsDir:     true,
 		SongCount: len(songs),
+		Duration:  totalDuration,
+		Year:      albumYear,
+		Genre:     albumGenre,
 		Created:   time.Unix(modUnix, 0).UTC().Format(time.RFC3339),
 	}
 	if findCoverArtInCache(rel) != nil {
@@ -739,20 +1145,10 @@ func buildSubsonicAlbum(rel string, includeSongs bool) (subAlbum, bool) {
 	return alb, true
 }
 
-func buildSubsonicAlbumList(r *http.Request) []subAlbum {
-	dirAudioCount := make(map[string]int)
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
-		if isAudioFile(f) {
-			dirRel := path.Dir(f.relativePath())
-			dirAudioCount[dirRel]++
-		}
-	}
-	Cache.Mu.RUnlock()
-
-	var albums []subAlbum
-	for dirRel := range dirAudioCount {
-		if alb, ok := buildSubsonicAlbum(dirRel, false); ok {
+func buildSubsonicAlbumListID3(r *http.Request) []subAlbumID3 {
+	var albums []subAlbumID3
+	for _, dirRel := range collectAlbumDirs() {
+		if alb, ok := buildSubsonicAlbumID3(dirRel, false); ok && alb.SongCount > 0 {
 			albums = append(albums, alb)
 		}
 	}
@@ -761,6 +1157,30 @@ func buildSubsonicAlbumList(r *http.Request) []subAlbum {
 	switch listType {
 	case "newest", "recent":
 		sort.Slice(albums, func(i, j int) bool { return albums[i].Created > albums[j].Created })
+	case "alphabeticalbyartist":
+		sort.Slice(albums, func(i, j int) bool {
+			if !strings.EqualFold(albums[i].Artist, albums[j].Artist) {
+				return strings.ToLower(albums[i].Artist) < strings.ToLower(albums[j].Artist)
+			}
+			return strings.ToLower(albums[i].Name) < strings.ToLower(albums[j].Name)
+		})
+	case "byyear":
+		fromY, _ := strconv.Atoi(r.FormValue("fromYear"))
+		toY, _ := strconv.Atoi(r.FormValue("toYear"))
+		if fromY > 0 && toY > 0 {
+			lo, hi := fromY, toY
+			if lo > hi {
+				lo, hi = hi, lo
+			}
+			var filtered []subAlbumID3
+			for _, a := range albums {
+				if a.Year >= lo && a.Year <= hi {
+					filtered = append(filtered, a)
+				}
+			}
+			albums = filtered
+		}
+		sort.Slice(albums, func(i, j int) bool { return albums[i].Year < albums[j].Year })
 	case "random":
 		rand.Shuffle(len(albums), func(i, j int) { albums[i], albums[j] = albums[j], albums[i] })
 	default:
@@ -773,7 +1193,7 @@ func buildSubsonicAlbumList(r *http.Request) []subAlbum {
 		size = n
 	}
 	if offset >= len(albums) {
-		return []subAlbum{}
+		return []subAlbumID3{}
 	}
 	if offset < 0 {
 		offset = 0
@@ -785,52 +1205,90 @@ func buildSubsonicAlbumList(r *http.Request) []subAlbum {
 	return albums[offset:end]
 }
 
+func buildSubsonicGenres() []subGenre {
+	songs := collectAllSubsonicSongs("")
+	counts := make(map[string]int)
+	albCounts := make(map[string]map[string]bool)
+	for _, s := range songs {
+		g := s.Genre
+		if g == "" {
+			g = "Library"
+		}
+		counts[g]++
+		if albCounts[g] == nil {
+			albCounts[g] = make(map[string]bool)
+		}
+		albCounts[g][s.AlbumID] = true
+	}
+	out := make([]subGenre, 0, len(counts))
+	for g, cnt := range counts {
+		out = append(out, subGenre{Value: g, SongCount: cnt, AlbumCount: len(albCounts[g])})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SongCount > out[j].SongCount })
+	return out
+}
+
 func collectAllSubsonicSongs(query string) []subChild {
 	lq := strings.ToLower(strings.TrimSpace(query))
-	var songs []subChild
+	var audioFiles []*File
 	Cache.Mu.RLock()
 	for _, f := range Cache.Items {
-		if !isAudioFile(f) {
-			continue
+		if isAudioFile(f) {
+			audioFiles = append(audioFiles, f)
 		}
-		if lq != "" && !strings.Contains(strings.ToLower(f.Name), lq) {
-			if f.Meta == nil || !strings.Contains(strings.ToLower(f.Meta.Title), lq) {
+	}
+	Cache.Mu.RUnlock()
+
+	var songs []subChild
+	for _, f := range audioFiles {
+		ch := fileToSubChild(f)
+		if lq != "" {
+			match := strings.Contains(strings.ToLower(f.Name), lq) ||
+				strings.Contains(strings.ToLower(ch.Title), lq) ||
+				strings.Contains(strings.ToLower(ch.Artist), lq) ||
+				strings.Contains(strings.ToLower(ch.Album), lq)
+			if !match {
 				continue
 			}
 		}
-		songs = append(songs, fileToSubChild(f))
+		songs = append(songs, ch)
 	}
-	Cache.Mu.RUnlock()
-	sort.Slice(songs, func(i, j int) bool { return songs[i].Title < songs[j].Title })
+	sortSubsonicTracks(songs)
 	return songs
 }
 
-func runSubsonicSearch(r *http.Request) subSearch {
+func runSubsonicSearchID3(r *http.Request) subSearchID3 {
 	q := strings.Trim(strings.TrimSpace(r.FormValue("query")), `"`)
 	lq := strings.ToLower(q)
-	var artists []subArtist
-	var albums []subAlbum
+	var artists []subArtistID3
+	var albums []subAlbumID3
 
-	Cache.Mu.RLock()
-	var dirs []*File
-	for _, f := range Cache.Items {
-		if f.IsDir && (lq == "" || strings.Contains(strings.ToLower(f.Name), lq)) {
-			dirs = append(dirs, f)
+	for artRel, albRels := range collectArtistDirs() {
+		folderName := path.Base(artRel)
+		dispName := artistDisplayName(artRel, albRels)
+		if lq == "" || strings.Contains(strings.ToLower(dispName), lq) || strings.Contains(strings.ToLower(folderName), lq) {
+			id := subsonicEncodeID(artRel)
+			art := subArtistID3{ID: id, Name: dispName, AlbumCount: len(albRels)}
+			if findCoverArtInCache(artRel) != nil {
+				art.CoverArt = id
+			}
+			artists = append(artists, art)
 		}
 	}
-	Cache.Mu.RUnlock()
+	sort.Slice(artists, func(i, j int) bool { return artists[i].Name < artists[j].Name })
 
-	for _, d := range dirs {
-		rel := d.relativePath()
-		id := subsonicEncodeID(rel)
-		artists = append(artists, subArtist{ID: id, Name: d.Name, AlbumCount: 1})
-		if alb, ok := buildSubsonicAlbum(rel, false); ok && alb.SongCount > 0 {
-			albums = append(albums, alb)
+	for _, albRel := range collectAlbumDirs() {
+		if alb, ok := buildSubsonicAlbumID3(albRel, false); ok && alb.SongCount > 0 {
+			if lq == "" || strings.Contains(strings.ToLower(alb.Name), lq) || strings.Contains(strings.ToLower(alb.Artist), lq) {
+				albums = append(albums, alb)
+			}
 		}
 	}
+	sort.Slice(albums, func(i, j int) bool { return albums[i].Name < albums[j].Name })
+
 	songs := collectAllSubsonicSongs(q)
 	if len(songs) > 50 {
 		songs = songs[:50]
 	}
-	return subSearch{Artists: artists, Albums: albums, Songs: songs}
+	return subSearchID3{Artists: artists, Albums: albums, Songs: songs}
 }

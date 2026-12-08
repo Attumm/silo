@@ -16,9 +16,10 @@ import (
 // Sync goroutine is responsible for updating the cache.
 type CacheMap map[string]*File
 type CacheFiles struct {
-	Cycle int64
-	Items CacheMap
-	Mu    sync.RWMutex
+	Cycle    int64
+	UpdateID uint32
+	Items    CacheMap
+	Mu       sync.RWMutex
 }
 type ListFiles []ListFile
 
@@ -39,7 +40,20 @@ func (c *CacheFiles) Update(newItems CacheMap) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
 	c.Cycle = time.Now().UnixNano()
+	c.UpdateID++
+	if c.UpdateID == 0 {
+		c.UpdateID = 1
+	}
 	c.Items = newItems
+}
+
+func (c *CacheFiles) SystemUpdateID() uint32 {
+	c.Mu.RLock()
+	defer c.Mu.RUnlock()
+	if c.UpdateID == 0 {
+		return 1
+	}
+	return c.UpdateID
 }
 
 func (c *CacheFiles) Length() int {
@@ -55,7 +69,7 @@ func (c *CacheFiles) LastCycle() int64 {
 }
 
 func (c *CacheFiles) LastCycleSec() int {
-	return int(c.LastCycle() / 1000000)
+	return int(c.LastCycle() / 1e9)
 }
 
 type ShadowMeta struct {
@@ -63,6 +77,22 @@ type ShadowMeta struct {
 	Description string   `json:"Description,omitempty"`
 	Tags        []string `json:"Tags,omitempty"`
 	SHA256      string   `json:"SHA256,omitempty"`
+	Artist      string   `json:"Artist,omitempty"`
+	Album       string   `json:"Album,omitempty"`
+	Genre       string   `json:"Genre,omitempty"`
+	Track       int      `json:"Track,omitempty"`
+	Disc        int      `json:"Disc,omitempty"`
+	Year        int      `json:"Year,omitempty"`
+	DurationSec float64  `json:"DurationSec,omitempty"`
+	Width       int      `json:"Width,omitempty"`
+	Height      int      `json:"Height,omitempty"`
+	BitrateKbps int      `json:"BitrateKbps,omitempty"`
+	VideoCodec  string   `json:"VideoCodec,omitempty"`
+	AudioCodec  string   `json:"AudioCodec,omitempty"`
+	DLNAProfile string   `json:"DLNAProfile,omitempty"`
+	CoverArt    string   `json:"CoverArt,omitempty"`
+	SourceSize  int64    `json:"SourceSize,omitempty"`
+	SourceMtime int64    `json:"SourceMtime,omitempty"`
 }
 
 // File And ListFile Structs and functions
@@ -75,6 +105,7 @@ type File struct {
 	ModDate     int64
 	ContentType string
 	ETag        string
+	MetaETag    string
 	StorageKey  string
 	Meta        *ShadowMeta
 }

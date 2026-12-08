@@ -24,6 +24,9 @@ func setupTestServer(t *testing.T) (*http.ServeMux, string) {
 	SETTINGS.Set("subsonic", "false", "test subsonic")
 	SETTINGS.Set("webdav", "false", "test webdav")
 	SETTINGS.Set("s3-api", "false", "test s3-api")
+	SETTINGS.Set("probe", "false", "test probe")
+	SETTINGS.Set("external-url", "not-set", "test external-url")
+	SETTINGS.Set("dlna-name", "not-set", "test dlna-name")
 	SETTINGS.Set("apikey", "not-set", "test apikey")
 	SETTINGS.Set("cors", "not-set", "test cors")
 	ActiveStorage = &LocalStorage{Base: dir}
@@ -467,5 +470,108 @@ func TestOnTheFlyTypeOverrideAndAutoindex(t *testing.T) {
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/items", nil))
 	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "(<a href=") {
 		t.Fatalf("unexpected /items output:\n%s", rec.Body.String())
+	}
+}
+
+func TestProtocolQuirksAndRealClientEdgeCases(t *testing.T) {
+	mux, dir := setupTestServer(t)
+	SETTINGS.Set("dlna", "true", "enable dlna")
+	SETTINGS.Set("subsonic", "true", "enable subsonic")
+	SETTINGS.Set("webdav", "true", "enable webdav")
+	SETTINGS.Set("s3-api", "true", "enable s3-api")
+
+	// 1. Setup 3-level nested music album WITHOUT cover.jpg + out-of-order titles vs track numbers
+	albDir := filepath.Join(dir, "Music", "Electronic", "DaftPunk", "Discovery")
+	os.MkdirAll(albDir, 0o755)
+	os.WriteFile(filepath.Join(albDir, "03_Arthur.mp3"), []byte("mp3-a"), 0o644)
+	os.WriteFile(filepath.Join(albDir, "03_Arthur.mp3.meta.json"), []byte(`{"Title":"Zebra Song","Artist":"Daft Punk","Album":"Discovery","Track":3,"Disc":1,"DurationSec":4.8,"BitrateKbps":128}`), 0o644)
+	os.WriteFile(filepath.Join(albDir, "11_Veridis.mp3"), []byte("mp3-b"), 0o644)
+	os.WriteFile(filepath.Join(albDir, "11_Veridis.mp3.meta.json"), []byte(`{"Title":"Aerodynamic","Artist":"Daft Punk","Album":"Discovery","Track":11,"Disc":1,"DurationSec":5.2,"BitrateKbps":192}`), 0o644)
+
+	// 2. Setup 720p MP4 with ShadowMeta DLNA profile & duration
+	vidDir := filepath.Join(dir, "Movies", "SciFi")
+	os.MkdirAll(vidDir, 0o755)
+	os.WriteFile(filepath.Join(vidDir, "clip.mp4"), []byte("0123456789abcdef"), 0o644)
+	os.WriteFile(filepath.Join(vidDir, "clip.mp4.meta.json"), []byte(`{"DurationSec":5.0,"Width":1280,"Height":720,"VideoCodec":"h264","AudioCodec":"aac","DLNAProfile":"AVC_MP4_MP_HD_720p_AAC"}`), 0o644)
+
+	syncOnce(context.Background())
+
+	// A. Verify SystemUpdateID fits 32-bit unsigned ui4
+	uid := Cache.SystemUpdateID()
+	if uid == 0 {
+		t.Fatalf("expected non-zero uint32 SystemUpdateID, got %d", uid)
+	}
+
+	// B. Verify DLNA SOAP Fault 701 on missing ObjectID (HTTP 500 + errorCode 701, never HTTP 404)
+	soapMissing := `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><ObjectID>dir:/nonexistent</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag></u:Browse></s:Body></s:Envelope>`
+	req := httptest.NewRequest(http.MethodPost, "/dlna/control/contentdirectory", strings.NewReader(soapMissing))
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"`)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "<errorCode>701</errorCode>") {
+		t.Fatalf("expected SOAP Fault 701 (HTTP 500), got %d:\n%s", rec.Code, rec.Body.String())
+	}
+
+	// C. Verify DLNA DIDL-Lite carries DLNA.ORG_PN, duration="0:00:05.000", resolution="1280x720" and TimeSeekRange.dlna.org
+	soapSciFi := `<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:Browse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><ObjectID>dir:/Movies/SciFi</ObjectID><BrowseFlag>BrowseDirectChildren</BrowseFlag></u:Browse></s:Body></s:Envelope>`
+	req = httptest.NewRequest(http.MethodPost, "/dlna/control/contentdirectory", strings.NewReader(soapSciFi))
+	req.Header.Set("SOAPAction", `"urn:schemas-upnp-org:service:ContentDirectory:1#Browse"`)
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	didlResp := rec.Body.String()
+	for _, want := range []string{"DLNA.ORG_PN=AVC_MP4_MP_HD_720p_AAC", "0:00:05.000", "1280x720"} {
+		if !strings.Contains(didlResp, want) {
+			t.Fatalf("DLNA Browse missing %q:\n%s", want, didlResp)
+		}
+	}
+
+	vidFile, _ := Cache.Get("/Movies/SciFi/clip.mp4")
+	seekReq := httptest.NewRequest(http.MethodGet, vidFile.ListFile().ContentURL, nil)
+	seekReq.Header.Set("getcontentFeatures.dlna.org", "1")
+	seekReq.Header.Set("TimeSeekRange.dlna.org", "npt=0.000-")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, seekReq)
+	if !strings.Contains(rec.Header().Get("TimeSeekRange.dlna.org"), "npt=0.000-0:00:05.000") {
+		t.Fatalf("missing TimeSeekRange.dlna.org header: %v", rec.Header())
+	}
+
+	// D. Verify OpenSubsonic 3-level album discovery, (disc, track) sort order [3 -> 11], and no fake coverArt ID
+	albID := subsonicEncodeID("/Music/Electronic/DaftPunk/Discovery")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/rest/getAlbum.view?id="+albID+"&f=json", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("getAlbum failed: %d %s", rec.Code, rec.Body.String())
+	}
+	albJSON := rec.Body.String()
+	if strings.Contains(albJSON, `"coverArt"`) {
+		t.Fatalf("expected no coverArt field when folder & tracks have no art, got: %s", albJSON)
+	}
+	idxZebra := strings.Index(albJSON, `"Zebra Song"`)
+	idxAero := strings.Index(albJSON, `"Aerodynamic"`)
+	if idxZebra < 0 || idxAero < 0 || idxZebra > idxAero {
+		t.Fatalf("expected track 3 ('Zebra Song') before track 11 ('Aerodynamic'): %s", albJSON)
+	}
+
+	// E. Verify WebDAV PROPFIND Depth: infinity -> 403 Forbidden
+	davReq := httptest.NewRequest("PROPFIND", "/webdav/", nil)
+	davReq.Header.Set("Depth", "infinity")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, davReq)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on PROPFIND Depth: infinity, got %d", rec.Code)
+	}
+
+	// F. Verify outbound S3 aws-chunked payload decoding + quoted MD5 ETag
+	chunkedPayload := "5;chunk-signature=deadbeef\r\nhello\r\n0;chunk-signature= final\r\n\r\n"
+	s3Put := httptest.NewRequest(http.MethodPut, "/s3/mybucket/uploads/chunked.txt", strings.NewReader(chunkedPayload))
+	s3Put.Header.Set("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, s3Put)
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get("ETag"), `"`) {
+		t.Fatalf("expected 200 with quoted ETag on S3 PUT, got %d ETag=%q", rec.Code, rec.Header().Get("ETag"))
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(dir, "uploads", "chunked.txt"))
+	if err != nil || string(gotBytes) != "hello" {
+		t.Fatalf("aws-chunked decode mismatch: err=%v body=%q", err, string(gotBytes))
 	}
 }

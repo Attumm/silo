@@ -75,7 +75,9 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
-function formatBytes(bytes) {
+function formatBytes(raw) {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const bytes = Number(raw);
   if (!Number.isFinite(bytes) || bytes < 0) return '—';
   if (bytes === 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -84,10 +86,13 @@ function formatBytes(bytes) {
   return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
 }
 
-function formatDate(iso) {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
+function formatDate(raw) {
+  if (!raw) return '—';
+  const ms = typeof raw === 'number' || /^\d+$/.test(String(raw))
+    ? (Number(raw) < 1e12 ? Number(raw) * 1000 : Number(raw))
+    : raw;
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return String(raw);
   return new Intl.DateTimeFormat(undefined, {
     year: 'numeric',
     month: 'short',
@@ -229,7 +234,7 @@ function updateSidebarSummary() {
     if (f.IsDir) {
       folders.push(f);
     } else {
-      totalBytes += f.SizeBytes || 0;
+      totalBytes += Number(f.SizeBytes) || 0;
       const kind = classifyFile(f);
       if (kind in counts) counts[kind] += 1;
     }
@@ -438,9 +443,12 @@ async function openPreviewModal(file) {
 
   if (kind === 'image' && file.ContentURL) {
     els.previewStage.innerHTML = `<img src="${escapeHtml(file.ContentURL)}" alt="${escapeHtml(file.Name)}" />`;
-  } else if (kind === 'video' && (file.VideoURL || file.ContentURL)) {
-    const src = file.VideoURL || file.ContentURL;
-    els.previewStage.innerHTML = `<video controls autoplay playsinline src="${escapeHtml(src)}"></video>`;
+  } else if (kind === 'video' && (file.ContentURL || file.VideoURL)) {
+    const src = file.ContentURL || file.VideoURL;
+    const track = file.SubtitleURL
+      ? `<track kind="subtitles" label="Subtitles" src="${escapeHtml(file.SubtitleURL)}" default />`
+      : '';
+    els.previewStage.innerHTML = `<video controls autoplay playsinline src="${escapeHtml(src)}">${track}</video>`;
   } else if (kind === 'audio' && file.ContentURL) {
     els.previewStage.innerHTML = `<audio controls autoplay src="${escapeHtml(file.ContentURL)}"></audio>`;
   } else if (isTextPreviewable(file) && file.ContentURL) {
@@ -478,10 +486,13 @@ async function deleteActiveFile() {
   if (!window.confirm(`Delete "${file.Name}"? This cannot be undone.`)) return;
 
   try {
-    const res = await fetch(file.ContentURL, { method: 'DELETE' });
+    const headers = {};
+    const apiKey = localStorage.getItem('silo-apikey') || localStorage.getItem('silo_api_key');
+    if (apiKey) headers['X-API-Key'] = apiKey;
+    const res = await fetch(file.ContentURL, { method: 'DELETE', headers });
     if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
     els.previewModal.close();
-    showToast(`Deleted "${file.Name}"`);
+    showToast(`Deleted "${file.Name}" (reflected in index on next sync cycle)`);
     await Promise.all([fetchFiles(), fetchHealth()]);
   } catch (err) {
     showToast(`Delete failed: ${err.message}`, true);
@@ -528,6 +539,8 @@ function uploadSingleFile(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/upload/');
+    const apiKey = localStorage.getItem('silo-apikey') || localStorage.getItem('silo_api_key');
+    if (apiKey) xhr.setRequestHeader('X-API-Key', apiKey);
 
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total);
@@ -568,7 +581,7 @@ async function runUploadQueue() {
     }
     state.uploadQueue = [];
     els.uploadModal.close();
-    showToast(`Uploaded ${total} ${total === 1 ? 'file' : 'files'}`);
+    showToast(`Uploaded ${total} ${total === 1 ? 'file' : 'files'} (appears after next background sync cycle)`);
     await Promise.all([fetchFiles(), fetchHealth()]);
   } catch (err) {
     showToast(`Upload failed: ${err.message}`, true);

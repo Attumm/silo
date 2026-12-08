@@ -63,6 +63,9 @@ All settings can be configured via environment variables and overridden via comm
 | `-subsonic` / `subsonic` | `false` | Opt-in: enable OpenSubsonic `/rest/*` music server API |
 | `-webdav` / `webdav` | `false` | Opt-in: enable read-only `/webdav/` virtual mount |
 | `-s3-api` / `s3-api` | `false` | Opt-in: enable outbound `/s3/` S3-compatible endpoint |
+| `-probe` / `probe` | `false` | Opt-in: run `ffprobe`/`ffmpeg` during local sync to write `.meta.json` tags, durations, codecs & `.cover.jpg` |
+| `-enrich` / `enrich` | `false` | One-shot CLI mode: enrich `-base` media sidecars via `ffprobe`/`ffmpeg` and exit |
+| `-external-url` / `external-url` | `not-set` | Advertised public base URL (e.g. `http://192.168.1.50:8000`) for DLNA SSDP `LOCATION`, DIDL-Lite `<res>`, and feeds |
 
 **Example (Environment Variables + Flag Override):**
 ```bash
@@ -161,8 +164,12 @@ curl -X POST "http://127.0.0.1:8000/inbox/?user=alice" \
 
 ---
 
-### 7. Shadow Metadata Sidecars (`<filename>.meta.json`)
-Attach rich metadata (`Title`, `Description`, `Tags`, `SHA256`) to any file without running a database by placing a `<filename>.meta.json` sidecar next to it (supported on both Local FS and S3). Sidecar files are ingested automatically during background sync and omitted from raw file listings.
+### 7. Shadow Metadata Sidecars (`<filename>.meta.json`) & Opt-In `ffprobe` Enricher (`-probe`, `-enrich`)
+Attach rich metadata (`Title`, `Description`, `Tags`, `SHA256`, `Artist`, `Album`, `Genre`, `Track`, `Disc`, `Year`, `DurationSec`, `Width`, `Height`, `BitrateKbps`, `VideoCodec`, `AudioCodec`, `DLNAProfile`, `CoverArt`) to any file without running a database by placing a `<filename>.meta.json` sidecar next to it (supported on both Local FS and S3, where S3 sidecar reads are memoized in RAM by `ETag`). Sidecar files are ingested automatically during background sync and omitted from raw file listings.
+
+When `ffprobe` / `ffmpeg` are installed, you can generate real ID3v2/FLAC/Vorbis/MP4/MKV metadata sidecars and extract embedded `APIC`/`PICTURE` album art (`<file>.cover.jpg`) automatically — skipped whenever `(SourceSize, SourceMtime)` are unchanged:
+- **One-shot CLI pass**: `./silo -base /srv/media -enrich true`
+- **Background sync pass**: `./silo -base /srv/media -probe true -subsonic true -dlna true`
 
 **Example:**
 ```bash
@@ -378,9 +385,14 @@ http://127.0.0.1:8000/modern/?dirs=movies&dirs=scifi&open=%2Fdetail%2F%252Fmovie
 ---
 
 ### 20. DLNA / UPnP MediaServer for Smart TVs (`/dlna/`, `-dlna=true`)
-When enabled via `-dlna=true`, `silo` announces itself over LAN multicast (`SSDP` `M-SEARCH` responder + periodic `NOTIFY ssdp:alive` on `239.255.255.250:1900`) as a **DLNA DMS-1.50 MediaServer** and serves `ContentDirectory:1` & `ConnectionManager:1` SOAP actions directly from in-memory `Cache`:
-- **Zero-config Smart TV discovery**: Automatically appears in the Sources / Media Player menu on **LG webOS, Samsung Tizen, Sony Bravia / Google TV, Roku Media Player, Infuse, Kodi, and VLC ("Universal Plug'n'Play")**.
+When enabled via `-dlna=true`, `silo` announces itself over LAN multicast (`SSDP` `M-SEARCH` responder + periodic `NOTIFY ssdp:alive` on `239.255.255.250:1900`, explicitly joining every active IPv4 multicast interface) as a **DLNA DMS-1.50 MediaServer** and serves `ContentDirectory:1` & `ConnectionManager:1` SOAP actions directly from in-memory `Cache`:
+- **Zero-config Smart TV discovery & quirk compliance**: Automatically appears on **LG webOS, Samsung Tizen, Sony Bravia / Google TV, Roku Media Player, Infuse, Kodi, and VLC ("Universal Plug'n'Play")**, with monotonic 32-bit `ui4` `<SystemUpdateID>`, UPnP SOAP Fault `701` on invalid `ObjectID`, and exact `DLNA.ORG_PN` profiles (`AVC_MP4_MP_HD_720p_AAC`, `MATROSKA`, `MP3`, `JPEG_LRG`), `<res duration="H:MM:SS.000" resolution="WxH">`, and `TimeSeekRange.dlna.org` headers when sidecar metadata is present (`-probe=true`).
 - **TV Seeking & External Subtitles**: Sends `contentFeatures.dlna.org` (`DLNA.ORG_OP=01` byte-range flag) and `transferMode.dlna.org: Streaming` on `/content/`, and attaches paired `.srt` subtitles in DIDL-Lite XML via both `<sec:CaptionInfoEx>` (Samsung TVs) and `<res protocolInfo="http-get:*:text/srt:*">` (LG, Sony, VLC).
+- **Physical TVs & Docker Networking**: Standard Docker `-p 8000:8000` bridge NAT drops LAN IGMP multicast (`239.255.255.250:1900`). For physical Smart TVs on **Linux** Docker hosts, use `docker-compose.dlna.yml` (`network_mode: host`):
+  ```bash
+  docker compose -f docker-compose.dlna.yml up --build -d
+  ```
+  On **macOS** (where Docker Desktop runs inside a Linux VM isolated from Wi-Fi multicast), run the native `./silo -dlna true -probe true` binary directly on the Mac, or pass `-external-url http://<lan-ip>:8000` behind custom L3/reverse-proxy setups.
 
 **Example:**
 ```bash
@@ -430,6 +442,29 @@ curl -I "http://127.0.0.1:8000/content/%2Fraw%2Ftrack_01?as=audio/flac"
 
 # Convert an .srt subtitle to WebVTT on the fly via ?as=vtt
 curl -s "http://127.0.0.1:8000/content/%2Fmovies%2Fclip.srt?as=vtt"
+```
+
+---
+
+### 23. Enforced Quality Gate (`make quality-gate`, `.github/workflows/ci.yml`, `.githooks/pre-push`)
+Every commit is gated by [scripts/quality-gate.sh](./scripts/quality-gate.sh) (locally via `make quality-gate` / `make hooks` and in GitHub Actions via [.github/workflows/ci.yml](./.github/workflows/ci.yml)):
+
+1. **Gate 1 — Go Static, Race, ≥80% Coverage Floor & Native Fuzzing**:
+   - `gofmt -l *.go` clean, 0 external `require` entries in `go.mod`, cross-OS `go vet` (`linux`/`darwin`/`windows`), `CGO_ENABLED=0` static build.
+   - `go test -race -shuffle=on -covermode=atomic` with an enforced **≥80% statement coverage** threshold (currently **82.7%**).
+   - 4 native Go fuzz targets (`FuzzSafeJoinBaseAndCleanFilename`, `FuzzAWSChunkedReaderNoGoroutineLeak`, `FuzzDLNASOAPAndSSDPParsers`, `FuzzConvertSRTToVTTAndPropfind`).
+2. **Gate 2 — Independent Multi-Container Protocol Conformance (`docker-compose.test.yml`)**:
+   - **DLNA / UPnP**: `gssdp-discover` live UDP multicast (`239.255.255.250:1900`), `async-upnp-client` (`GetProtocolInfo`, `GetSystemUpdateID` 32-bit `ui4`, `BrowseDirectChildren`, `BrowseMetadata`, SCPD `Search`, Faults `401`/`701`, Samsung `CaptionInfo.sec`, `TimeSeekRange.dlna.org`), and `ffmpeg` HTTP Range seek decode.
+   - **OpenSubsonic**: Compiled upstream **`supersonic-app/go-subsonic`** Go client (salted MD5 `t`+`s` auth, bad-password rejection, `GetArtists` `"Daft Punk"`, `GetAlbum` track order `[2, 3, 11]`, `Search3("Daft Punk")`, 64×64 JPEG `GetCoverArt` decode, `Stream`) + `xmllint --schema` across 31 XML responses.
+   - **WebDAV**: `libneon` `litmus` + `cadaver` C client + RFC 4918 `200`/`404` multi-propstat + `rclone copy` mirror on Unicode/`%`/`+` filenames.
+   - **S3 (Inbound + Outbound SigV4)**: `silo-s3` (`-backend=s3`) indexing a real SeaweedFS S3 server with enforced AWS SigV4 on special-character keys (`+`, `&`, spaces, `東京`) + `boto3` SigV4 against outbound `/s3/`.
+   - **Feeds & `/remux/`**: Strict XML parse of `XSPF`/`RSS`/`OPDS` (asserting 0 `.meta.json` or `.cover.jpg` leakage) + full `ffmpeg` decode of `/remux/` on both `.mkv` and non-faststart `.mp4`.
+3. **Gate 3 — Headless Chromium Playwright E2E (`docker-test/ui_e2e.py`)**:
+   - Exercises all 6 bundled UIs (`/`, `/modern/`, `/themeforest/`, `/codrops/`, `/classic/`, `/legacy/`) in real headless Chromium, failing on any `pageerror`, `console.error`, HTTP `>= 400`, `—` size, `1970` date, sidecar leak, or undecoded `<video>`.
+
+```bash
+make quality-gate   # Run full Gate 1 + Gate 2 + Gate 3
+make hooks          # Enable local .githooks/pre-push gate
 ```
 
 ---

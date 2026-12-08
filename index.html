@@ -2,7 +2,7 @@
     <head>
         <!--<script src="https://cdn.jsdelivr.net/npm/vue/dist/vue.js"></script>
          production version, optimized for size and speed -->
-        <script src="https://cdn.jsdelivr.net/npm/vue"></script>
+        <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.min.js"></script>
 
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
 
@@ -169,7 +169,7 @@
               <div v-else-if="activeDetail.type == 'txt'">
                 <div class="contentSpace">
                   <div v-if="editorOn">
-                      <form enctype="multipart/form-data" action="this.apiHost + /upload/" method="post" onsubmit="return false">
+                      <form enctype="multipart/form-data" :action="apiHost + '/upload/'" method="post" v-on:submit.prevent="submitUpload">
                        
 
                         <textarea class="text-editor-max" type="texteara" name="uploadfile" >{{ content }}</textarea>
@@ -198,8 +198,7 @@
             </div>
               <div class="item box7">
                 <div v-if="uploadOn">
-                  <!--<form enctype="multipart/form-data" action="/upload/" method="post">-->
-                  <form enctype="multipart/form-data" action="this.apiHost + /upload/" method="post" onsubmit="return false">
+                  <form enctype="multipart/form-data" :action="apiHost + '/upload/'" method="post" v-on:submit.prevent="submitUpload">
                     <input type="file" name="uploadfile" />
                     <div>
                       <button type="button" v-on:click="addDir">Add Directory</button>
@@ -273,13 +272,14 @@
       if (this.apiHost.length == 0 ) {
         this.apiHost = location.origin
       }
-      console.log(this.apiHost)
-      setInterval( this.checkCycle, 1000).bind(this)
+      setInterval(() => this.checkCycle(), 10000)
     },
 
     beforeMount() {
-      axios.get(this.apiHost + '/list/?orderby=name').then((res) => this.items = res.data)
-      axios.get(this.apiHost + '/list/?orderby=name').then((res) => this.lastUpdated = res.header['Last-Update'])
+      axios.get(this.apiHost + '/list/?orderby=name').then((res) => {
+        this.items = res.data || []
+        this.lastUpdated = (res.headers && res.headers['last-update']) || ''
+      })
     },
   
     computed: {
@@ -362,7 +362,11 @@
         this.editorOn = !this.editorOn
       },
       deleteContent: function() {
-        axios.delete(this.apiHost +  this.detail.ContentURL)
+        axios.delete(this.apiHost + this.detail.ContentURL)
+      },
+      submitUpload: function(event) {
+        const fd = new FormData(event.target)
+        axios.post(this.apiHost + '/upload/', fd)
       },
       addDir: function() {
         this.dirs.push(true)
@@ -387,19 +391,16 @@
         return items[items.length -1]
       },
       checkCycle: function() {
-      // TODO should only check after item has been deleted
-      lastUpdated = ''
-      axios.get(this.apiHost + '/cycle/').then((res) => lastUpdated = res.header['Last-Update']).bind(this)
-        console.log(lastUpdated)
-        if (!this.searchInProgress) {
-          if (lastUpdated != this.lastUpdated) {
-            if (this.searchTerm.length > 1) {
-              axios.get(this.apiHost + '/list/?filter='+this.searchTerm).then(res => this.items = res.data).bind(this)
-            } else {
-              axios.get(this.apiHost + '/list/').then(res => this.items = res.data).bind(this)
-            }
+        axios.get(this.apiHost + '/cycle/').then((res) => {
+          const nextUpdated = (res.headers && res.headers['last-update']) || String(res.data || '')
+          if (!this.searchInProgress && nextUpdated && nextUpdated !== this.lastUpdated) {
+            this.lastUpdated = nextUpdated
+            const url = this.searchTerm.length > 1
+              ? this.apiHost + '/list/?filter=' + encodeURIComponent(this.searchTerm)
+              : this.apiHost + '/list/?orderby=name'
+            axios.get(url).then((r) => { this.items = r.data || [] })
           }
-        }
+        })
       }
     },
   

@@ -1,0 +1,22 @@
+# Linux physical-LAN DLNA / Smart TV deployment (exposes UDP 239.255.255.250:1900 on host NICs).
+# Note: On macOS / Windows Docker Desktop, Docker runs inside a Linux VM isolated from host Wi-Fi
+# multicast; run the native `./silo -dlna=true` binary on macOS when streaming to physical TVs.
+services:
+  silo:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.silo
+    image: silo:media
+    network_mode: host
+    restart: unless-stopped
+    command:
+      - "-base=/files"
+      - "-host=0.0.0.0:8000"
+      - "-probe=true"
+      - "-remux=true"
+      - "-dlna=true"
+      - "-dlna-name=Silo Living Room"
+      - "-subsonic=true"
+      - "-webdav=true"
+    volumes:
+      - ./files:/files

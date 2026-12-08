@@ -239,7 +239,10 @@ async function uploadFiles(files) {
     const fd = new FormData();
     fd.append("uploadfile", file);
     state.dir.forEach((d) => fd.append("dirs[]", d));
-    await fetch("/upload/", { method: "POST", body: fd });
+    const headers = {};
+    const apiKey = localStorage.getItem("silo-apikey") || localStorage.getItem("silo_api_key");
+    if (apiKey) headers["X-API-Key"] = apiKey;
+    await fetch("/upload/", { method: "POST", headers, body: fd });
     done++;
     el.uploadBar.style.width = `${Math.round((done / files.length) * 100)}%`;
   }
@@ -301,7 +304,10 @@ el.previewClose.addEventListener("click", () => {
 el.previewDelete.addEventListener("click", async () => {
   if (!state.current) return;
   if (!confirm(`Delete "${state.current.Name}"?`)) return;
-  const res = await fetch(state.current.ContentURL, { method: "DELETE" });
+  const headers = {};
+  const apiKey = localStorage.getItem("silo-apikey") || localStorage.getItem("silo_api_key");
+  if (apiKey) headers["X-API-Key"] = apiKey;
+  const res = await fetch(state.current.ContentURL, { method: "DELETE", headers });
   if (res.ok) {
     el.previewBody.innerHTML = "";
     el.dialog.close();

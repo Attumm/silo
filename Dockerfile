@@ -1,6 +1,7 @@
 FROM golang:1.24-alpine AS builder
 WORKDIR /app
 COPY go.mod ./
+COPY index.html ./
 COPY *.go ./
 COPY web ./web
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o silo .

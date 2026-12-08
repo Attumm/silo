@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -20,7 +22,7 @@ import (
 )
 
 const (
-	ssdpMulticastAddr = "239.255.255.250:1900"
+	ssdpMulticastAddr  = "239.255.255.250:1900"
 	dlnaFlagsStreaming = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
 	dlnaFlagsImage     = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=00f00000000000000000000000000000"
 )
@@ -52,6 +54,14 @@ func listenPort() string {
 	return port
 }
 
+func configuredExternalURL() string {
+	ext := strings.TrimSpace(SETTINGS.Get("external-url"))
+	if ext == "" || ext == "not-set" {
+		return ""
+	}
+	return strings.TrimRight(ext, "/")
+}
+
 func localIPForPeer(peerIP net.IP) string {
 	if peerIP != nil {
 		if conn, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: peerIP, Port: 1900}); err == nil {
@@ -61,36 +71,85 @@ func localIPForPeer(peerIP net.IP) string {
 			}
 		}
 	}
-	ifaces, err := net.Interfaces()
-	if err == nil {
-		for _, iface := range ifaces {
-			if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-				continue
-			}
-			addrs, _ := iface.Addrs()
-			for _, a := range addrs {
-				if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil && !ipnet.IP.IsLoopback() {
-					return ipnet.IP.String()
-				}
+	for _, iface := range multicastIPv4Interfaces() {
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil && !ipnet.IP.IsLoopback() {
+				return ipnet.IP.String()
 			}
 		}
 	}
 	return "127.0.0.1"
 }
 
-// setDLNAStreamHeaders adds DLNA byte-range & transferMode headers expected by Samsung, LG, and Sony Smart TVs.
-func setDLNAStreamHeaders(w http.ResponseWriter, r *http.Request, ct string) {
+func multicastIPv4Interfaces() []net.Interface {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []net.Interface
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagMulticast == 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		hasV4 := false
+		for _, a := range addrs {
+			if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.To4() != nil && !ipnet.IP.IsLoopback() {
+				hasV4 = true
+				break
+			}
+		}
+		if hasV4 {
+			out = append(out, iface)
+		}
+	}
+	return out
+}
+
+func dlnaFeaturesForFile(f *File, ct string) string {
+	baseFlags := dlnaFlagsStreaming
+	if strings.HasPrefix(ct, "image/") {
+		baseFlags = dlnaFlagsImage
+	}
+	prof := ""
+	if f != nil {
+		if f.Meta != nil && f.Meta.DLNAProfile != "" {
+			prof = f.Meta.DLNAProfile
+		} else {
+			prof = inferDLNAProfile(filepath.Ext(f.Name), "", "", 0, 0)
+		}
+	}
+	if prof != "" {
+		return "DLNA.ORG_PN=" + prof + ";" + baseFlags
+	}
+	return baseFlags
+}
+
+func formatDLNADuration(sec float64) string {
+	if sec <= 0 {
+		return ""
+	}
+	totalMs := int64(math.Round(sec * 1000))
+	h := totalMs / 3600000
+	rem := totalMs % 3600000
+	m := rem / 60000
+	rem %= 60000
+	s := rem / 1000
+	ms := rem % 1000
+	return fmt.Sprintf("%d:%02d:%02d.%03d", h, m, s, ms)
+}
+
+// setDLNAStreamHeaders adds DLNA byte-range, profile, TimeSeekRange, and transferMode headers
+// expected by Samsung, LG, and Sony Smart TVs.
+func setDLNAStreamHeaders(w http.ResponseWriter, r *http.Request, file *File, ct string) {
 	if SETTINGS.Get("dlna") != "true" {
 		return
 	}
 	isMedia := strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/")
 	isImage := strings.HasPrefix(ct, "image/")
 	if r.Header.Get("getcontentFeatures.dlna.org") == "1" || isMedia || isImage {
-		if isImage {
-			w.Header().Set("contentFeatures.dlna.org", dlnaFlagsImage)
-		} else {
-			w.Header().Set("contentFeatures.dlna.org", dlnaFlagsStreaming)
-		}
+		w.Header().Set("contentFeatures.dlna.org", dlnaFeaturesForFile(file, ct))
 	}
 	if reqTM := r.Header.Get("transferMode.dlna.org"); reqTM != "" {
 		w.Header().Set("transferMode.dlna.org", reqTM)
@@ -99,10 +158,30 @@ func setDLNAStreamHeaders(w http.ResponseWriter, r *http.Request, ct string) {
 	} else if isImage {
 		w.Header().Set("transferMode.dlna.org", "Interactive")
 	}
+	if tsReq := r.Header.Get("TimeSeekRange.dlna.org"); tsReq != "" && file != nil && file.Meta != nil && file.Meta.DurationSec > 0 {
+		dur := formatDLNADuration(file.Meta.DurationSec)
+		startNPT := "0.000"
+		if idx := strings.Index(strings.ToLower(tsReq), "npt="); idx >= 0 {
+			val := strings.TrimSpace(tsReq[idx+4:])
+			if dash := strings.IndexByte(val, '-'); dash > 0 {
+				startNPT = strings.TrimSpace(val[:dash])
+			}
+		}
+		endByte := int64(0)
+		if file.Size > 0 {
+			endByte = file.Size - 1
+		}
+		w.Header().Set("TimeSeekRange.dlna.org", fmt.Sprintf("npt=%s-%s/%s bytes=0-%d/%d", startNPT, dur, dur, endByte, file.Size))
+	}
+	if r.Header.Get("getCaptionInfo.sec") == "1" && file != nil {
+		if sub, hasSub := findPairedSubtitle(Cache, *file); hasSub {
+			w.Header().Set("CaptionInfo.sec", baseExternalURL(r)+sub.urlFor("content"))
+		}
+	}
 }
 
 // ============================================================================
-// SSDP Multicast Responder & Periodic NOTIFY Broadcaster (UDP 239.255.255.250:1900)
+// Multi-NIC SSDP Multicast Responder & Periodic NOTIFY Broadcaster (UDP 1900)
 // ============================================================================
 
 var ssdpSearchTargets = []string{
@@ -113,28 +192,52 @@ var ssdpSearchTargets = []string{
 }
 
 func startDLNASSDP(ctx context.Context) {
+	_, _ = startDLNASSDPWithDone(ctx)
+}
+
+func startDLNASSDPWithDone(ctx context.Context) (<-chan struct{}, bool) {
+	done := make(chan struct{})
 	if SETTINGS.Get("dlna") != "true" {
-		return
+		close(done)
+		return done, false
 	}
 	maddr, err := net.ResolveUDPAddr("udp4", ssdpMulticastAddr)
 	if err != nil {
 		log.Printf("dlna: resolve multicast addr failed: %v", err)
-		return
+		close(done)
+		return done, false
 	}
-
-	conn, err := net.ListenMulticastUDP("udp4", nil, maddr)
-	if err != nil {
-		log.Printf("dlna: listen multicast %s failed (SSDP discovery inactive, HTTP DLNA still active): %v", ssdpMulticastAddr, err)
-		return
-	}
-	_ = conn.SetReadBuffer(65536)
 
 	udn := dlnaUDN()
 	port := listenPort()
-	fmt.Printf("DLNA/UPnP enabled: %q (%s)\n", dlnaFriendlyName(), udn)
+	ifaces := multicastIPv4Interfaces()
 
-	// Broadcast initial NOTIFY ssdp:alive and repeat periodically for Samsung/LG TVs
+	var conns []*net.UDPConn
+	if len(ifaces) > 0 {
+		for i := range ifaces {
+			ifc := ifaces[i]
+			c, err := net.ListenMulticastUDP("udp4", &ifc, maddr)
+			if err == nil {
+				_ = c.SetReadBuffer(65536)
+				conns = append(conns, c)
+			}
+		}
+	}
+	if len(conns) == 0 {
+		c, err := net.ListenMulticastUDP("udp4", nil, maddr)
+		if err != nil {
+			log.Printf("dlna: listen multicast %s failed (HTTP DLNA still active): %v", ssdpMulticastAddr, err)
+			close(done)
+			return done, false
+		}
+		_ = c.SetReadBuffer(65536)
+		conns = append(conns, c)
+	}
+
+	fmt.Printf("DLNA/UPnP enabled: %q (%s) on %d multicast interface(s)\n", dlnaFriendlyName(), udn, len(conns))
+
 	go func() {
+		defer close(done)
 		sendSSDPNotify("ssdp:alive", udn, port)
 		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
@@ -142,7 +245,9 @@ func startDLNASSDP(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				sendSSDPNotify("ssdp:byebye", udn, port)
-				_ = conn.Close()
+				for _, c := range conns {
+					_ = c.Close()
+				}
 				return
 			case <-ticker.C:
 				sendSSDPNotify("ssdp:alive", udn, port)
@@ -150,6 +255,13 @@ func startDLNASSDP(ctx context.Context) {
 		}
 	}()
 
+	for _, c := range conns {
+		go serveSSDPConn(ctx, c, udn, port)
+	}
+	return done, true
+}
+
+func serveSSDPConn(ctx context.Context, conn *net.UDPConn, udn, port string) {
 	buf := make([]byte, 4096)
 	for {
 		n, src, err := conn.ReadFromUDP(buf)
@@ -158,7 +270,7 @@ func startDLNASSDP(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			default:
-				continue
+				return
 			}
 		}
 		pkt := string(buf[:n])
@@ -173,10 +285,16 @@ func startDLNASSDP(ctx context.Context) {
 		if len(targets) == 0 {
 			continue
 		}
-		ip := localIPForPeer(src.IP)
-		loc := fmt.Sprintf("http://%s:%s/dlna/device.xml", ip, port)
+		loc := advertiseDeviceLocation(src.IP, port)
 		go replySSDPSearch(src, loc, udn, targets)
 	}
+}
+
+func advertiseDeviceLocation(peerIP net.IP, port string) string {
+	if ext := configuredExternalURL(); ext != "" {
+		return ext + "/dlna/device.xml"
+	}
+	return fmt.Sprintf("http://%s:%s/dlna/device.xml", localIPForPeer(peerIP), port)
 }
 
 func extractSSDPHeader(pkt, name string) string {
@@ -227,7 +345,7 @@ func replySSDPSearch(dst *net.UDPAddr, location, udn string, targets []string) {
 			"DATE: " + now,
 			"EXT:",
 			"LOCATION: " + location,
-			"SERVER: Linux/5.0 UPnP/1.0 Silo/1.0",
+			"SERVER: Linux/5.0 UPnP/1.1 Silo/1.0",
 			"ST: " + st,
 			"USN: " + usnFor(udn, st),
 			"", "",
@@ -247,8 +365,7 @@ func sendSSDPNotify(nts, udn, port string) {
 	}
 	defer uconn.Close()
 
-	ip := localIPForPeer(nil)
-	loc := fmt.Sprintf("http://%s:%s/dlna/device.xml", ip, port)
+	loc := advertiseDeviceLocation(nil, port)
 	allTargets := append([]string{udn}, ssdpSearchTargets...)
 	for _, nt := range allTargets {
 		lines := []string{
@@ -262,7 +379,7 @@ func sendSSDPNotify(nts, udn, port string) {
 			lines = append(lines,
 				"CACHE-CONTROL: max-age=1800",
 				"LOCATION: "+loc,
-				"SERVER: Linux/5.0 UPnP/1.0 Silo/1.0",
+				"SERVER: Linux/5.0 UPnP/1.1 Silo/1.0",
 			)
 		}
 		lines = append(lines, "", "")
@@ -271,7 +388,7 @@ func sendSSDPNotify(nts, udn, port string) {
 }
 
 // ============================================================================
-// UPnP Device XML, SCPDs, GENA Event Stub & SOAP ContentDirectory over Cache
+// UPnP 1.1 Device XML, SCPDs, GENA Event Stub & SOAP ContentDirectory
 // ============================================================================
 
 func dlnaHandler(w http.ResponseWriter, r *http.Request) {
@@ -296,7 +413,6 @@ func dlnaHandler(w http.ResponseWriter, r *http.Request) {
 	case "/dlna/control/connectionmanager":
 		dlnaConnectionManagerControl(w, r)
 	case "/dlna/event/contentdirectory", "/dlna/event/connectionmanager":
-		// GENA SUBSCRIBE / UNSUBSCRIBE stub so Samsung/Sony Smart TVs stay happy
 		if r.Method == "SUBSCRIBE" {
 			w.Header().Set("SID", dlnaUDN()+"-sub")
 			w.Header().Set("TIMEOUT", "Second-1800")
@@ -307,15 +423,14 @@ func dlnaHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func dlnaDeviceXML(w http.ResponseWriter, r *http.Request) {
+func dlnaDeviceXML(w http.ResponseWriter, _ *http.Request) {
 	udn := dlnaUDN()
 	name := xmlEscape(dlnaFriendlyName())
-	base := baseExternalURL(r)
 
+	// UDA 1.1 compliant: no deprecated <URLBase> element
 	body := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:dlna="urn:schemas-dlna-org:device-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
-  <URLBase>%s</URLBase>
   <device>
     <deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
     <friendlyName>%s</friendlyName>
@@ -341,7 +456,7 @@ func dlnaDeviceXML(w http.ResponseWriter, r *http.Request) {
       </service>
     </serviceList>
   </device>
-</root>`, xmlEscape(base), name, xmlEscape(udn))
+</root>`, name, xmlEscape(udn))
 
 	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -350,10 +465,39 @@ func dlnaDeviceXML(w http.ResponseWriter, r *http.Request) {
 
 var soapTagRe = map[string]*regexp.Regexp{
 	"ObjectID":       regexp.MustCompile(`(?s)<(?:\w+:)?ObjectID[^>]*>(.*?)</(?:\w+:)?ObjectID>`),
+	"ContainerID":    regexp.MustCompile(`(?s)<(?:\w+:)?ContainerID[^>]*>(.*?)</(?:\w+:)?ContainerID>`),
 	"BrowseFlag":     regexp.MustCompile(`(?s)<(?:\w+:)?BrowseFlag[^>]*>(.*?)</(?:\w+:)?BrowseFlag>`),
 	"StartingIndex":  regexp.MustCompile(`(?s)<(?:\w+:)?StartingIndex[^>]*>(.*?)</(?:\w+:)?StartingIndex>`),
 	"RequestedCount": regexp.MustCompile(`(?s)<(?:\w+:)?RequestedCount[^>]*>(.*?)</(?:\w+:)?RequestedCount>`),
+	"SortCriteria":   regexp.MustCompile(`(?s)<(?:\w+:)?SortCriteria[^>]*>(.*?)</(?:\w+:)?SortCriteria>`),
 	"SearchCriteria": regexp.MustCompile(`(?s)<(?:\w+:)?SearchCriteria[^>]*>(.*?)</(?:\w+:)?SearchCriteria>`),
+}
+
+func extractSOAPActionName(r *http.Request, raw string) string {
+	if hdr := strings.Trim(strings.TrimSpace(r.Header.Get("SOAPAction")), `"`); hdr != "" {
+		if hash := strings.LastIndexByte(hdr, '#'); hash >= 0 {
+			return strings.TrimSpace(hdr[hash+1:])
+		}
+		return hdr
+	}
+	dec := xml.NewDecoder(strings.NewReader(raw))
+	inBody := false
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		if se, ok := tok.(xml.StartElement); ok {
+			if strings.EqualFold(se.Name.Local, "Body") {
+				inBody = true
+				continue
+			}
+			if inBody {
+				return se.Name.Local
+			}
+		}
+	}
+	return ""
 }
 
 func extractSOAPParam(body, name string) string {
@@ -373,29 +517,35 @@ func extractSOAPParam(body, name string) string {
 }
 
 func dlnaConnectionManagerControl(w http.ResponseWriter, r *http.Request) {
-	action := r.Header.Get("SOAPAction")
+	rawBytes, _ := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	r.Body.Close()
+	action := extractSOAPActionName(r, string(rawBytes))
 	var inner string
-	switch {
-	case strings.Contains(action, "GetCurrentConnectionIDs"):
+	switch action {
+	case "GetCurrentConnectionIDs":
 		inner = `<u:GetCurrentConnectionIDsResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><ConnectionIDs>0</ConnectionIDs></u:GetCurrentConnectionIDsResponse>`
-	case strings.Contains(action, "GetCurrentConnectionInfo"):
+	case "GetCurrentConnectionInfo":
 		inner = `<u:GetCurrentConnectionInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><RcsID>-1</RcsID><AVTransportID>-1</AVTransportID><ProtocolInfo></ProtocolInfo><PeerConnectionManager></PeerConnectionManager><PeerConnectionID>-1</PeerConnectionID><Direction>Output</Direction><Status>OK</Status></u:GetCurrentConnectionInfoResponse>`
-	default:
+	case "GetProtocolInfo":
 		sources := strings.Join([]string{
-			"http-get:*:video/mp4:*",
-			"http-get:*:video/x-matroska:*",
+			"http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_HD_720p_AAC",
+			"http-get:*:video/mp4:DLNA.ORG_PN=AVC_MP4_MP_HD_1080i_AAC",
+			"http-get:*:video/x-matroska:DLNA.ORG_PN=MATROSKA",
 			"http-get:*:video/webm:*",
-			"http-get:*:video/x-msvideo:*",
+			"http-get:*:video/x-msvideo:DLNA.ORG_PN=AVI",
 			"http-get:*:video/quicktime:*",
-			"http-get:*:audio/mpeg:*",
+			"http-get:*:audio/mpeg:DLNA.ORG_PN=MP3",
 			"http-get:*:audio/flac:*",
-			"http-get:*:audio/mp4:*",
+			"http-get:*:audio/mp4:DLNA.ORG_PN=AAC_ISO_320",
 			"http-get:*:audio/ogg:*",
-			"http-get:*:image/jpeg:*",
-			"http-get:*:image/png:*",
+			"http-get:*:image/jpeg:DLNA.ORG_PN=JPEG_LRG",
+			"http-get:*:image/png:DLNA.ORG_PN=PNG_LRG",
 			"http-get:*:image/webp:*",
 		}, ",")
 		inner = `<u:GetProtocolInfoResponse xmlns:u="urn:schemas-upnp-org:service:ConnectionManager:1"><Source>` + sources + `</Source><Sink></Sink></u:GetProtocolInfoResponse>`
+	default:
+		writeSOAPFault(w, 401, "Invalid Action")
+		return
 	}
 	writeSOAPEnvelope(w, inner)
 }
@@ -404,24 +554,24 @@ func dlnaContentDirectoryControl(w http.ResponseWriter, r *http.Request) {
 	rawBytes, _ := io.ReadAll(io.LimitReader(r.Body, 256*1024))
 	r.Body.Close()
 	raw := string(rawBytes)
-	action := r.Header.Get("SOAPAction")
+	action := extractSOAPActionName(r, raw)
 
-	updateID := Cache.LastCycleSec()
-	if updateID <= 0 {
-		updateID = 1
-	}
+	// Strict 32-bit unsigned ui4 UpdateID (never overflows GUPnP / Sony / LG parsers!)
+	updateID := Cache.SystemUpdateID()
 
-	switch {
-	case strings.Contains(action, "GetSearchCapabilities") || strings.Contains(raw, "GetSearchCapabilities"):
+	switch action {
+	case "GetSearchCapabilities":
 		writeSOAPEnvelope(w, `<u:GetSearchCapabilitiesResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><SearchCaps>dc:title,upnp:class</SearchCaps></u:GetSearchCapabilitiesResponse>`)
-	case strings.Contains(action, "GetSortCapabilities") || strings.Contains(raw, "GetSortCapabilities"):
+	case "GetSortCapabilities":
 		writeSOAPEnvelope(w, `<u:GetSortCapabilitiesResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><SortCaps>dc:title,dc:date</SortCaps></u:GetSortCapabilitiesResponse>`)
-	case strings.Contains(action, "GetSystemUpdateID") || strings.Contains(raw, "GetSystemUpdateID"):
+	case "GetSystemUpdateID":
 		writeSOAPEnvelope(w, fmt.Sprintf(`<u:GetSystemUpdateIDResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Id>%d</Id></u:GetSystemUpdateIDResponse>`, updateID))
-	case strings.Contains(action, "Search") || strings.Contains(raw, ":Search"):
+	case "Search":
 		dlnaHandleSearch(w, r, raw, updateID)
-	default:
+	case "Browse":
 		dlnaHandleBrowse(w, r, raw, updateID)
+	default:
+		writeSOAPFault(w, 401, "Invalid Action")
 	}
 }
 
@@ -443,6 +593,9 @@ func dlnaParentID(relPath string) string {
 func upnpClassFor(f *File) (string, bool) {
 	if f.IsDir {
 		return "object.container.storageFolder", true
+	}
+	if strings.HasSuffix(f.Name, coverSidecarSuffix) {
+		return "", false
 	}
 	ct := strings.ToLower(f.ContentType)
 	switch {
@@ -481,7 +634,39 @@ func dlnaDirectChildren(dirRel string) []*File {
 	return out
 }
 
-func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, updateID int) {
+func dlnaTitleFor(f *File) string {
+	if f.Meta != nil && f.Meta.Title != "" {
+		return f.Meta.Title
+	}
+	return f.Name
+}
+
+func sortDLNAItems(items []*File, sortCriteria string) {
+	sc := strings.ToLower(strings.TrimSpace(sortCriteria))
+	descDate := strings.Contains(sc, "-dc:date")
+	ascDate := !descDate && (strings.Contains(sc, "+dc:date") || strings.Contains(sc, "dc:date"))
+	descTitle := strings.Contains(sc, "-dc:title")
+
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].IsDir != items[j].IsDir {
+			return items[i].IsDir
+		}
+		if descDate {
+			return items[i].ModDate > items[j].ModDate
+		}
+		if ascDate {
+			return items[i].ModDate < items[j].ModDate
+		}
+		ti := strings.ToLower(dlnaTitleFor(items[i]))
+		tj := strings.ToLower(dlnaTitleFor(items[j]))
+		if descTitle {
+			return ti > tj
+		}
+		return ti < tj
+	})
+}
+
+func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, updateID uint32) {
 	objectID := extractSOAPParam(raw, "ObjectID")
 	if objectID == "" {
 		objectID = "0"
@@ -489,13 +674,14 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 	browseFlag := extractSOAPParam(raw, "BrowseFlag")
 	startIdx, _ := strconv.Atoi(extractSOAPParam(raw, "StartingIndex"))
 	reqCount, _ := strconv.Atoi(extractSOAPParam(raw, "RequestedCount"))
+	sortCrit := extractSOAPParam(raw, "SortCriteria")
 
 	base := baseExternalURL(r)
 
 	if strings.EqualFold(browseFlag, "BrowseMetadata") {
 		didl, ok := buildBrowseMetadataDIDL(base, objectID)
 		if !ok {
-			w.WriteHeader(http.StatusNotFound)
+			writeSOAPFault(w, 701, "No such object")
 			return
 		}
 		resp := fmt.Sprintf(
@@ -506,17 +692,24 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 		return
 	}
 
-	// BrowseDirectChildren
 	var dirRel string
 	if objectID == "0" {
 		dirRel = "/"
 	} else if strings.HasPrefix(objectID, "dir:") {
 		dirRel = strings.TrimPrefix(objectID, "dir:")
+		if f, ok := Cache.Get(dirRel); !ok || !f.IsDir {
+			writeSOAPFault(w, 701, "No such object")
+			return
+		}
 	} else {
-		dirRel = "/" + strings.TrimLeft(objectID, "/")
+		writeSOAPFault(w, 701, "No such object")
+		return
 	}
 
 	children := dlnaDirectChildren(dirRel)
+	if sortCrit != "" {
+		sortDLNAItems(children, sortCrit)
+	}
 	total := len(children)
 	if startIdx < 0 {
 		startIdx = 0
@@ -538,15 +731,45 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 	writeSOAPEnvelope(w, resp)
 }
 
-func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, updateID int) {
-	criteria := strings.ToLower(extractSOAPParam(raw, "SearchCriteria"))
+var searchTitleRe = regexp.MustCompile(`(?i)dc:title\s+(?:contains|=)\s+"([^"]+)"`)
+
+func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, updateID uint32) {
+	containerID := extractSOAPParam(raw, "ContainerID")
+	if containerID == "" {
+		containerID = extractSOAPParam(raw, "ObjectID")
+	}
+	dirPrefix := ""
+	if containerID != "" && containerID != "0" {
+		if !strings.HasPrefix(containerID, "dir:") {
+			writeSOAPFault(w, 710, "No such container")
+			return
+		}
+		dirRel := strings.TrimPrefix(containerID, "dir:")
+		if f, ok := Cache.Get(dirRel); !ok || !f.IsDir {
+			writeSOAPFault(w, 710, "No such container")
+			return
+		}
+		dirPrefix = strings.TrimRight(dirRel, "/") + "/"
+	}
+
+	rawCriteria := extractSOAPParam(raw, "SearchCriteria")
+	criteria := strings.ToLower(rawCriteria)
+	titleSubstr := ""
+	if m := searchTitleRe.FindStringSubmatch(rawCriteria); len(m) == 2 {
+		titleSubstr = strings.ToLower(m[1])
+	}
+
 	startIdx, _ := strconv.Atoi(extractSOAPParam(raw, "StartingIndex"))
 	reqCount, _ := strconv.Atoi(extractSOAPParam(raw, "RequestedCount"))
+	sortCrit := extractSOAPParam(raw, "SortCriteria")
 
 	var matched []*File
 	Cache.Mu.RLock()
 	for _, f := range Cache.Items {
 		if f.IsDir {
+			continue
+		}
+		if dirPrefix != "" && !strings.HasPrefix(f.relativePath(), dirPrefix) {
 			continue
 		}
 		cls, ok := upnpClassFor(f)
@@ -562,12 +785,18 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 		if strings.Contains(criteria, "imageitem") && !strings.Contains(cls, "imageItem") {
 			continue
 		}
+		if titleSubstr != "" && !strings.Contains(strings.ToLower(dlnaTitleFor(f)), titleSubstr) && !strings.Contains(strings.ToLower(f.Name), titleSubstr) {
+			continue
+		}
 		matched = append(matched, f)
 	}
 	Cache.Mu.RUnlock()
 
-	sort.Slice(matched, func(i, j int) bool { return matched[i].Name < matched[j].Name })
+	sortDLNAItems(matched, sortCrit)
 	total := len(matched)
+	if startIdx < 0 {
+		startIdx = 0
+	}
 	if startIdx > total {
 		startIdx = total
 	}
@@ -638,20 +867,46 @@ func writeDIDLEntry(b *strings.Builder, base string, f *File) {
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
-	flags := dlnaFlagsStreaming
-	if strings.HasPrefix(ct, "image/") {
-		flags = dlnaFlagsImage
-	}
+	features := dlnaFeaturesForFile(f, ct)
 	contentURL := base + f.urlFor("content")
 	dateStr := time.Unix(f.ModDate, 0).UTC().Format("2006-01-02")
+
+	var resAttrs strings.Builder
+	fmt.Fprintf(&resAttrs, `size="%d"`, f.Size)
+	if f.Meta != nil {
+		if durStr := formatDLNADuration(f.Meta.DurationSec); durStr != "" {
+			fmt.Fprintf(&resAttrs, ` duration="%s"`, durStr)
+		}
+		if f.Meta.Width > 0 && f.Meta.Height > 0 {
+			fmt.Fprintf(&resAttrs, ` resolution="%dx%d"`, f.Meta.Width, f.Meta.Height)
+		}
+		if f.Meta.BitrateKbps > 0 {
+			// UPnP DIDL-Lite <res bitrate="..."> is bytes/second
+			fmt.Fprintf(&resAttrs, ` bitrate="%d"`, (f.Meta.BitrateKbps*1000)/8)
+		}
+	}
+	fmt.Fprintf(&resAttrs, ` protocolInfo="http-get:*:%s:%s"`, xmlEscape(ct), xmlEscape(features))
 
 	b.WriteString(fmt.Sprintf(`<item id="%s" parentID="%s" restricted="1">`, xmlEscape(id), xmlEscape(parentID)))
 	b.WriteString(`<dc:title>` + xmlEscape(title) + `</dc:title>`)
 	b.WriteString(`<dc:date>` + dateStr + `</dc:date>`)
+	if f.Meta != nil {
+		if f.Meta.Artist != "" {
+			b.WriteString(`<upnp:artist>` + xmlEscape(f.Meta.Artist) + `</upnp:artist>`)
+		}
+		if f.Meta.Album != "" {
+			b.WriteString(`<upnp:album>` + xmlEscape(f.Meta.Album) + `</upnp:album>`)
+		}
+		if f.Meta.Genre != "" {
+			b.WriteString(`<upnp:genre>` + xmlEscape(f.Meta.Genre) + `</upnp:genre>`)
+		}
+		if f.Meta.Track > 0 {
+			b.WriteString(fmt.Sprintf(`<upnp:originalTrackNumber>%d</upnp:originalTrackNumber>`, f.Meta.Track))
+		}
+	}
 	b.WriteString(`<upnp:class>` + cls + `</upnp:class>`)
-	b.WriteString(fmt.Sprintf(`<res size="%d" protocolInfo="http-get:*:%s:%s">%s</res>`, f.Size, xmlEscape(ct), flags, xmlEscape(contentURL)))
+	b.WriteString(fmt.Sprintf(`<res %s>%s</res>`, resAttrs.String(), xmlEscape(contentURL)))
 
-	// Attach external subtitles for both Samsung TVs (<sec:CaptionInfoEx>) and LG/Sony/VLC (<res text/srt>)
 	if sub, hasSub := findPairedSubtitle(Cache, *f); hasSub {
 		subURL := base + sub.urlFor("content")
 		b.WriteString(`<sec:CaptionInfoEx sec:type="srt">` + xmlEscape(subURL) + `</sec:CaptionInfoEx>`)
@@ -671,6 +926,18 @@ func writeSOAPEnvelope(w http.ResponseWriter, bodyInner string) {
 	w.Write([]byte(env))
 }
 
+func writeSOAPFault(w http.ResponseWriter, errCode int, errDesc string) {
+	fault := fmt.Sprintf(`<?xml version="1.0" encoding="utf-8"?>`+
+		`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">`+
+		`<s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>`+
+		`<detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>%d</errorCode><errorDescription>%s</errorDescription></UPnPError></detail>`+
+		`</s:Fault></s:Body></s:Envelope>`, errCode, xmlEscape(errDesc))
+	w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+	w.Header().Set("EXT", "")
+	w.WriteHeader(http.StatusInternalServerError)
+	w.Write([]byte(fault))
+}
+
 const contentDirectorySCPD = `<?xml version="1.0" encoding="utf-8"?>
 <scpd xmlns="urn:schemas-upnp-org:service-1-0">
   <specVersion><major>1</major><minor>0</minor></specVersion>
@@ -680,6 +947,21 @@ const contentDirectorySCPD = `<?xml version="1.0" encoding="utf-8"?>
       <argumentList>
         <argument><name>ObjectID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
         <argument><name>BrowseFlag</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_BrowseFlag</relatedStateVariable></argument>
+        <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
+        <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
+        <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+        <argument><name>SortCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SortCriteria</relatedStateVariable></argument>
+        <argument><name>Result</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Result</relatedStateVariable></argument>
+        <argument><name>NumberReturned</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+        <argument><name>TotalMatches</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
+        <argument><name>UpdateID</name><direction>out</direction><relatedStateVariable>A_ARG_TYPE_UpdateID</relatedStateVariable></argument>
+      </argumentList>
+    </action>
+    <action>
+      <name>Search</name>
+      <argumentList>
+        <argument><name>ContainerID</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_ObjectID</relatedStateVariable></argument>
+        <argument><name>SearchCriteria</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_SearchCriteria</relatedStateVariable></argument>
         <argument><name>Filter</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Filter</relatedStateVariable></argument>
         <argument><name>StartingIndex</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Index</relatedStateVariable></argument>
         <argument><name>RequestedCount</name><direction>in</direction><relatedStateVariable>A_ARG_TYPE_Count</relatedStateVariable></argument>
@@ -706,6 +988,7 @@ const contentDirectorySCPD = `<?xml version="1.0" encoding="utf-8"?>
   <serviceStateTable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_ObjectID</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_Result</name><dataType>string</dataType></stateVariable>
+    <stateVariable sendEvents="no"><name>A_ARG_TYPE_SearchCriteria</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_BrowseFlag</name><dataType>string</dataType><allowedValueList><allowedValue>BrowseMetadata</allowedValue><allowedValue>BrowseDirectChildren</allowedValue></allowedValueList></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_Filter</name><dataType>string</dataType></stateVariable>
     <stateVariable sendEvents="no"><name>A_ARG_TYPE_SortCriteria</name><dataType>string</dataType></stateVariable>

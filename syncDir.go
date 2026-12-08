@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"time"
 )
 
@@ -34,6 +35,11 @@ func syncOnce(ctx context.Context) {
 	if ActiveStorage == nil {
 		ActiveStorage = initStorage()
 	}
+	if SETTINGS.Get("probe") == "true" && strings.EqualFold(SETTINGS.Get("backend"), "local") {
+		if n, err := enrichLocalArchive(ctx, SETTINGS.Get("base")); err == nil && n > 0 {
+			fmt.Printf("enriched %d media sidecar(s)\n", n)
+		}
+	}
 
 	fileChan, err := ActiveStorage.Walk(ctx)
 	if err != nil {
@@ -56,6 +62,15 @@ func syncOnce(ctx context.Context) {
 		} else {
 			items[filePath] = cachedFile
 		}
+	}
+	if checker, ok := ActiveStorage.(WalkErrorChecker); ok {
+		if walkErr := checker.LastWalkError(); walkErr != nil {
+			log.Printf("sync: preserving existing Cache (%d items) due to upstream walk error: %v", Cache.Length(), walkErr)
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	if updateCache || len(items) != Cache.Length() {
 		fmt.Println("update items", updateCache, len(items), Cache.Length())

@@ -1,0 +1,31 @@
+FROM golang:1.24-bookworm AS gosubsonic-builder
+WORKDIR /src
+COPY docker-test/gosubsonic-check/go.mod ./go.mod
+COPY docker-test/gosubsonic-check/main.go ./main.go
+RUN go get github.com/supersonic-app/go-subsonic/subsonic@latest && go mod tidy
+RUN CGO_ENABLED=0 go build -o /out/gosubsonic-check .
+
+FROM mcr.microsoft.com/playwright/python:v1.49.1-noble
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    cadaver \
+    curl \
+    ffmpeg \
+    gupnp-tools \
+    libxml2-utils \
+    litmus \
+    rclone \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+    async-upnp-client==0.40.0 \
+    boto3==1.35.90 \
+    playwright==1.49.1
+
+COPY --from=gosubsonic-builder /out/gosubsonic-check /usr/local/bin/gosubsonic-check
+
+WORKDIR /suite
+COPY docker-test/subsonic-rest-api-1.16.1-open.xsd /suite/subsonic.xsd
+COPY docker-test/ui_e2e.py /suite/ui_e2e.py
+COPY docker-test/conformance.py /suite/conformance.py

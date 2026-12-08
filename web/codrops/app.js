@@ -53,7 +53,9 @@ const el = {
 };
 
 // Utilities
-function formatBytes(bytes) {
+function formatBytes(raw) {
+  if (raw === null || raw === undefined || raw === '') return '—';
+  const bytes = Number(raw);
   if (!Number.isFinite(bytes) || bytes < 0) return '—';
   if (bytes === 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -64,7 +66,10 @@ function formatBytes(bytes) {
 
 function formatDate(raw) {
   if (!raw) return '—';
-  const d = new Date(raw);
+  const ms = typeof raw === 'number' || /^\d+$/.test(String(raw))
+    ? (Number(raw) < 1e12 ? Number(raw) * 1000 : Number(raw))
+    : raw;
+  const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return String(raw);
   return d.toISOString().slice(0, 10);
 }
@@ -514,9 +519,12 @@ async function deleteActiveFile() {
   if (!window.confirm(`Permanently delete "${item.Name}"?`)) return;
 
   try {
-    const res = await fetch(item.ContentURL, { method: 'DELETE' });
+    const headers = {};
+    const apiKey = localStorage.getItem('silo-apikey') || localStorage.getItem('silo_api_key');
+    if (apiKey) headers['X-API-Key'] = apiKey;
+    const res = await fetch(item.ContentURL, { method: 'DELETE', headers });
     if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
-    toast(`DELETED ${item.Name}`);
+    toast(`DELETED ${item.Name} (INDEX UPDATES ON NEXT SYNC)`);
     closeTheater();
     await Promise.all([fetchFiles(), fetchHealth()]);
   } catch (err) {
@@ -554,10 +562,14 @@ async function uploadFiles(fileList) {
     }
 
     try {
-      const res = await fetch('/upload/', { method: 'POST', body: form });
+      const headers = {};
+      const apiKey = localStorage.getItem('silo-apikey') || localStorage.getItem('silo_api_key');
+      if (apiKey) headers['X-API-Key'] = apiKey;
+      const res = await fetch('/upload/', { method: 'POST', headers, body: form });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       li.classList.add('is-done');
-      li.querySelector('.upload-item__status').textContent = 'DONE';
+      li.querySelector('.upload-item__status').textContent = 'QUEUED FOR NEXT SYNC';
+      toast(`UPLOADED ${file.name} (APPEARS ON NEXT SYNC)`);
     } catch (err) {
       li.classList.add('is-error');
       li.querySelector('.upload-item__status').textContent = `ERR`;

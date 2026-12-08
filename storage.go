@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -29,6 +30,17 @@ type Storage interface {
 	Open(ctx context.Context, f *File) (io.ReadSeekCloser, error)
 	Put(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error)
 	Delete(ctx context.Context, f *File) error
+}
+
+// WalkErrorChecker is optionally implemented by storage backends whose Walk streams
+// asynchronously over a network (e.g. S3Storage), allowing syncOnce to abort Cache
+// replacement if an upstream error occurred mid-walk.
+type WalkErrorChecker interface {
+	LastWalkError() error
+}
+
+func isSidecarName(name string) bool {
+	return strings.HasSuffix(name, shadowSuffix) || strings.HasSuffix(name, coverSidecarSuffix)
 }
 
 var ActiveStorage Storage
@@ -103,7 +115,7 @@ func (ls *LocalStorage) walkDir(ctx context.Context, absBase, current string, ch
 	}
 
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), shadowSuffix) {
+		if isSidecarName(entry.Name()) {
 			continue
 		}
 		info, err := entry.Info()
@@ -167,6 +179,7 @@ func (ls *LocalStorage) Put(_ context.Context, dirs []string, filename string, r
 
 func (ls *LocalStorage) Delete(_ context.Context, f *File) error {
 	_ = os.Remove(f.fullPath() + shadowSuffix)
+	_ = os.Remove(f.fullPath() + coverSidecarSuffix)
 	return os.Remove(f.fullPath())
 }
 
@@ -176,21 +189,35 @@ func (ls *LocalStorage) Delete(_ context.Context, f *File) error {
 // ============================================================================
 
 type S3Storage struct {
-	Endpoint   string
-	Bucket     string
-	Region     string
-	AccessKey  string
-	SecretKey  string
-	Prefix     string
-	CacheDir   string
-	CacheMaxMB int64
-	Client     *http.Client
+	Endpoint    string
+	Bucket      string
+	Region      string
+	AccessKey   string
+	SecretKey   string
+	Prefix      string
+	CacheDir    string
+	CacheMaxMB  int64
+	Client      *http.Client
+	walkErrMu   sync.Mutex
+	lastWalkErr error
+}
+
+func (s3s *S3Storage) setWalkErr(err error) {
+	s3s.walkErrMu.Lock()
+	s3s.lastWalkErr = err
+	s3s.walkErrMu.Unlock()
+}
+
+func (s3s *S3Storage) LastWalkError() error {
+	s3s.walkErrMu.Lock()
+	defer s3s.walkErrMu.Unlock()
+	return s3s.lastWalkErr
 }
 
 type s3ListBucketResult struct {
-	IsTruncated           bool         `xml:"IsTruncated"`
-	NextContinuationToken string       `xml:"NextContinuationToken"`
-	Contents              []s3Object   `xml:"Contents"`
+	IsTruncated           bool       `xml:"IsTruncated"`
+	NextContinuationToken string     `xml:"NextContinuationToken"`
+	Contents              []s3Object `xml:"Contents"`
 }
 
 type s3Object struct {
@@ -205,12 +232,12 @@ func (s3s *S3Storage) objectURL(key string, query url.Values) string {
 	b.WriteString(s3s.Endpoint)
 	if s3s.Bucket != "" {
 		b.WriteByte('/')
-		b.WriteString(url.PathEscape(s3s.Bucket))
+		b.WriteString(awsEscape(s3s.Bucket))
 	}
 	if key != "" {
 		for _, seg := range strings.Split(strings.TrimLeft(key, "/"), "/") {
 			b.WriteByte('/')
-			b.WriteString(url.PathEscape(seg))
+			b.WriteString(awsEscape(seg))
 		}
 	} else if s3s.Bucket == "" {
 		b.WriteByte('/')
@@ -241,7 +268,7 @@ func (s3s *S3Storage) signRequest(req *http.Request, payloadHash string) {
 	req.Header.Set("x-amz-content-sha256", payloadHash)
 
 	host := req.URL.Host
-	canonicalURI := req.URL.EscapedPath()
+	canonicalURI := awsEncodePath(req.URL.Path)
 	if canonicalURI == "" {
 		canonicalURI = "/"
 	}
@@ -296,9 +323,35 @@ func (s3s *S3Storage) signRequest(req *http.Request, payloadHash string) {
 	req.Header.Set("Authorization", authHeader)
 }
 
+// awsEscape implements strict RFC 3986 percent-encoding required by AWS Signature V4
+// (only unreserved characters A-Z, a-z, 0-9, '-', '_', '.', '~' are left unescaped).
 func awsEscape(s string) string {
-	e := url.QueryEscape(s)
-	return strings.ReplaceAll(e, "+", "%20")
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func awsEncodePath(p string) string {
+	if p == "" || p == "/" {
+		return "/"
+	}
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = awsEscape(seg)
+	}
+	out := strings.Join(segs, "/")
+	if !strings.HasPrefix(out, "/") {
+		out = "/" + out
+	}
+	return out
 }
 
 func hmacSHA256(key []byte, data string) []byte {
@@ -314,9 +367,12 @@ func sha256Hex(b []byte) string {
 
 func (s3s *S3Storage) Walk(ctx context.Context) (<-chan *File, error) {
 	ch := make(chan *File, 100)
+	s3s.setWalkErr(nil)
 	if s3s.Endpoint == "" || s3s.Endpoint == "not-set" {
+		err := errors.New("s3-endpoint not configured")
+		s3s.setWalkErr(err)
 		close(ch)
-		return ch, errors.New("s3-endpoint not configured")
+		return ch, err
 	}
 	go func() {
 		defer close(ch)
@@ -341,23 +397,27 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3s.objectURL("", q), nil)
 		if err != nil {
+			s3s.setWalkErr(err)
 			log.Printf("s3 sync: request error: %v", err)
 			return
 		}
 		s3s.signRequest(req, "")
 		resp, err := s3s.Client.Do(req)
 		if err != nil {
+			s3s.setWalkErr(err)
 			log.Printf("s3 sync: fetch error: %v", err)
 			return
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
+			s3s.setWalkErr(fmt.Errorf("s3 list status %d", resp.StatusCode))
 			log.Printf("s3 sync: unexpected status %d: %s", resp.StatusCode, string(body))
 			return
 		}
 		var parsed s3ListBucketResult
 		if err := xml.Unmarshal(body, &parsed); err != nil {
+			s3s.setWalkErr(err)
 			log.Printf("s3 sync: xml parse error: %v", err)
 			return
 		}
@@ -367,6 +427,9 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 			}
 			if strings.HasSuffix(o.Key, shadowSuffix) {
 				shadowKeys[strings.TrimSuffix(o.Key, shadowSuffix)] = o
+				continue
+			}
+			if strings.HasSuffix(o.Key, coverSidecarSuffix) {
 				continue
 			}
 			objs = append(objs, o)
@@ -430,8 +493,13 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 			StorageKey: o.Key,
 		}
 		if metaObj, hasMeta := shadowKeys[o.Key]; hasMeta && metaObj.Size < 65536 {
-			if meta, err := s3s.fetchShadowMeta(ctx, metaObj.Key); err == nil {
+			cleanMetaETag := strings.Trim(metaObj.ETag, "\"")
+			if prev, ok := Cache.Get(f.relativePath()); ok && prev.Meta != nil && prev.MetaETag != "" && prev.MetaETag == cleanMetaETag {
+				f.Meta = prev.Meta
+				f.MetaETag = cleanMetaETag
+			} else if meta, err := s3s.fetchShadowMeta(ctx, metaObj.Key); err == nil {
 				f.Meta = meta
+				f.MetaETag = cleanMetaETag
 			}
 		}
 		ch <- f
@@ -613,16 +681,51 @@ func (s3s *S3Storage) Put(ctx context.Context, dirs []string, filename string, r
 		s3Key = s3s.Prefix + "/" + s3Key
 	}
 
-	payload, err := io.ReadAll(r)
+	// Spool uploads larger than 8 MB to a temporary file instead of buffering unboundedly in RAM.
+	const maxRAMUpload = 8 << 20
+	head, err := io.ReadAll(io.LimitReader(r, maxRAMUpload+1))
 	if err != nil {
 		return "", nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3s.objectURL(s3Key, nil), bytes.NewReader(payload))
+	var bodySeeker io.ReadSeeker
+	var contentLen int64
+	var payloadHash string
+	if len(head) <= maxRAMUpload {
+		bodySeeker = bytes.NewReader(head)
+		contentLen = int64(len(head))
+		payloadHash = sha256Hex(head)
+	} else {
+		tf, err := os.CreateTemp("", "silo-s3put-*")
+		if err != nil {
+			return "", nil, err
+		}
+		defer func() {
+			tf.Close()
+			_ = os.Remove(tf.Name())
+		}()
+		h := sha256.New()
+		if _, err := tf.Write(head); err != nil {
+			return "", nil, err
+		}
+		_, _ = h.Write(head)
+		n, err := io.Copy(io.MultiWriter(tf, h), r)
+		if err != nil {
+			return "", nil, err
+		}
+		if _, err := tf.Seek(0, io.SeekStart); err != nil {
+			return "", nil, err
+		}
+		bodySeeker = tf
+		contentLen = int64(len(head)) + n
+		payloadHash = hex.EncodeToString(h.Sum(nil))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3s.objectURL(s3Key, nil), bodySeeker)
 	if err != nil {
 		return "", nil, err
 	}
-	req.ContentLength = int64(len(payload))
-	s3s.signRequest(req, sha256Hex(payload))
+	req.ContentLength = contentLen
+	s3s.signRequest(req, payloadHash)
 	resp, err := s3s.Client.Do(req)
 	if err != nil {
 		return "", nil, err

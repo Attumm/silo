@@ -36,6 +36,9 @@ func init() {
 	SETTINGS.SetInt("s3-cache-max-mb", 256, "Max object size in MB to store in Layer-2 read-through disk cache")
 
 	// Opt-in Protocol Surfaces & Native TLS settings (disabled by default to minimize attack surface)
+	SETTINGS.Set("external-url", "not-set", "Optional external base URL advertised in DLNA/playlists (e.g. http://192.168.1.50:8000)")
+	SETTINGS.Set("probe", "false", "Opt-in: probe local media with ffprobe/ffmpeg during sync to write .meta.json + .cover.jpg (true/false)")
+	SETTINGS.Set("enrich", "false", "One-shot CLI: enrich local media sidecars with ffprobe/ffmpeg and exit (true/false)")
 	SETTINGS.Set("dlna", "false", "Enable DLNA/UPnP MediaServer & SSDP LAN discovery for Smart TVs (true/false)")
 	SETTINGS.Set("dlna-name", "not-set", "Friendly name shown on Smart TVs and UPnP/DLNA players")
 	SETTINGS.Set("subsonic", "false", "Enable OpenSubsonic /rest/* music server API (true/false)")
@@ -86,7 +89,9 @@ func newRouter() *http.ServeMux {
 	// HTML Autoindex & Legacy Views
 	mux.HandleFunc("/legacy/", func(w http.ResponseWriter, r *http.Request) {
 		setHeader(w)
-		http.ServeFile(w, r, "index.html")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(legacyIndexHTML)
 	})
 	mux.HandleFunc("/items", itemsView)
 	mux.HandleFunc("/view/", viewView)
@@ -101,6 +106,14 @@ func newRouter() *http.ServeMux {
 
 func main() {
 	SETTINGS.Parse()
+	if SETTINGS.Get("enrich") == "true" {
+		n, err := enrichLocalArchive(context.Background(), SETTINGS.Get("base"))
+		if err != nil {
+			log.Fatalf("enrich failed: %v", err)
+		}
+		fmt.Printf("Enriched %d media file(s) in %s\n", n, SETTINGS.Get("base"))
+		return
+	}
 	ActiveStorage = initStorage()
 
 	fmt.Println("Start server:", SETTINGS.Get("host"))

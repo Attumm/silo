@@ -1,8 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
+	"crypto/md5"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -13,6 +20,9 @@ import (
 )
 
 func baseExternalURL(r *http.Request) string {
+	if ext := configuredExternalURL(); ext != "" {
+		return ext
+	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
@@ -349,6 +359,27 @@ func listOPDSRest(w http.ResponseWriter, r *http.Request) {
 // PROPFIND is served 100% from in-memory Cache (zero backend/disk scans)
 // ============================================================================
 
+func decodeSubPath(r *http.Request, mountPrefix string) (string, error) {
+	escaped := r.URL.EscapedPath()
+	if escaped == "" {
+		escaped = r.URL.Path
+	}
+	trimmed := strings.TrimPrefix(escaped, mountPrefix)
+	trimmed = strings.Trim(trimmed, "/")
+	if trimmed == "" {
+		return "/", nil
+	}
+	segs := strings.Split(trimmed, "/")
+	for i, s := range segs {
+		u, err := url.PathUnescape(s)
+		if err != nil {
+			return "", err
+		}
+		segs[i] = u
+	}
+	return "/" + strings.Join(segs, "/"), nil
+}
+
 func webdavHandler(w http.ResponseWriter, r *http.Request) {
 	if SETTINGS.Get("webdav") != "true" {
 		http.NotFound(w, r)
@@ -364,9 +395,10 @@ func webdavHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rel := "/" + strings.Trim(strings.TrimPrefix(r.URL.Path, "/webdav"), "/")
-	if rel == "//" {
-		rel = "/"
+	rel, err := decodeSubPath(r, "/webdav")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 
 	switch r.Method {
@@ -374,8 +406,16 @@ func webdavHandler(w http.ResponseWriter, r *http.Request) {
 		handleWebDAVPropfind(w, r, rel)
 	case http.MethodGet, http.MethodHead:
 		f, ok := Cache.Get(rel)
-		if !ok || f.IsDir {
+		if !ok {
 			http.NotFound(w, r)
+			return
+		}
+		if f.IsDir {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			if r.Method == http.MethodGet {
+				w.Write([]byte("<!DOCTYPE html><html><body><h1>Collection " + xmlEscape(rel) + "</h1></body></html>"))
+			}
 			return
 		}
 		serveFileFromStorage(w, r, f)
@@ -384,10 +424,103 @@ func webdavHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type propfindMode int
+
+const (
+	propfindAllProp propfindMode = iota
+	propfindPropName
+	propfindSelected
+)
+
+func parsePropfindRequest(r *http.Request) (propfindMode, []xml.Name, error) {
+	if r.Body == nil {
+		return propfindAllProp, nil, nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 128*1024))
+	if err != nil {
+		return propfindAllProp, nil, err
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return propfindAllProp, nil, nil
+	}
+
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	seenPropfind := false
+	inProp := false
+	propDepth := 0
+	depth := 0
+	mode := propfindAllProp
+	var requested []xml.Name
+
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return propfindAllProp, nil, err
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if depth == 1 {
+				if t.Name.Local != "propfind" {
+					return propfindAllProp, nil, errors.New("expected propfind root")
+				}
+				seenPropfind = true
+				continue
+			}
+			if !inProp && depth == 2 && t.Name.Space == "DAV:" {
+				switch t.Name.Local {
+				case "propname":
+					mode = propfindPropName
+				case "allprop":
+					mode = propfindAllProp
+				case "prop":
+					mode = propfindSelected
+					inProp = true
+					propDepth = depth
+				}
+				continue
+			}
+			if inProp && depth == propDepth+1 {
+				requested = append(requested, t.Name)
+			}
+		case xml.EndElement:
+			if inProp && depth == propDepth {
+				inProp = false
+			}
+			depth--
+		}
+	}
+	if !seenPropfind {
+		return propfindAllProp, nil, errors.New("invalid propfind xml")
+	}
+	return mode, requested, nil
+}
+
 func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
-	depth := r.Header.Get("Depth")
-	if depth == "" {
+	depth := strings.TrimSpace(r.Header.Get("Depth"))
+	switch {
+	case depth == "" || strings.EqualFold(depth, "infinity"):
+		if strings.EqualFold(depth, "infinity") {
+			w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?><D:error xmlns:D="DAV:"><D:propfind-finite-depth/></D:error>`))
+			return
+		}
 		depth = "1"
+	case depth == "0" || depth == "1":
+		// valid
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	mode, requestedProps, err := parsePropfindRequest(r)
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
 	}
 
 	var target *File
@@ -439,21 +572,7 @@ func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
 		}
 		b.WriteString("  <D:response>\n")
 		b.WriteString("    <D:href>" + xmlEscape(href) + "</D:href>\n")
-		b.WriteString("    <D:propstat>\n      <D:prop>\n")
-		b.WriteString("        <D:displayname>" + xmlEscape(item.Name) + "</D:displayname>\n")
-		b.WriteString("        <D:getlastmodified>" + time.Unix(item.ModDate, 0).UTC().Format(http.TimeFormat) + "</D:getlastmodified>\n")
-		if item.IsDir {
-			b.WriteString("        <D:resourcetype><D:collection/></D:resourcetype>\n")
-		} else {
-			b.WriteString("        <D:resourcetype/>\n")
-			b.WriteString(fmt.Sprintf("        <D:getcontentlength>%d</D:getcontentlength>\n", item.Size))
-			ct := item.ContentType
-			if ct == "" {
-				ct = "application/octet-stream"
-			}
-			b.WriteString("        <D:getcontenttype>" + xmlEscape(ct) + "</D:getcontenttype>\n")
-		}
-		b.WriteString("      </D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n")
+		writeWebDAVPropstats(&b, item, mode, requestedProps)
 		b.WriteString("  </D:response>\n")
 	}
 	b.WriteString("</D:multistatus>\n")
@@ -461,6 +580,102 @@ func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusMultiStatus)
 	w.Write([]byte(b.String()))
+}
+
+func webdavPropValue(item *File, name xml.Name) (string, bool) {
+	if name.Space != "DAV:" {
+		return "", false
+	}
+	switch name.Local {
+	case "displayname":
+		return "<D:displayname>" + xmlEscape(item.Name) + "</D:displayname>", true
+	case "getlastmodified":
+		return "<D:getlastmodified>" + time.Unix(item.ModDate, 0).UTC().Format(http.TimeFormat) + "</D:getlastmodified>", true
+	case "creationdate":
+		return "<D:creationdate>" + time.Unix(item.ModDate, 0).UTC().Format(time.RFC3339) + "</D:creationdate>", true
+	case "resourcetype":
+		if item.IsDir {
+			return "<D:resourcetype><D:collection/></D:resourcetype>", true
+		}
+		return "<D:resourcetype/>", true
+	case "getcontentlength":
+		if item.IsDir {
+			return "", false
+		}
+		return fmt.Sprintf("<D:getcontentlength>%d</D:getcontentlength>", item.Size), true
+	case "getetag":
+		etag := item.ETag
+		if etag == "" {
+			etag = fmt.Sprintf("%x-%x", item.ModDate, item.Size)
+		}
+		return `<D:getetag>"` + xmlEscape(etag) + `"</D:getetag>`, true
+	case "getcontenttype":
+		if item.IsDir {
+			return "<D:getcontenttype>httpd/unix-directory</D:getcontenttype>", true
+		}
+		ct := item.ContentType
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		return "<D:getcontenttype>" + xmlEscape(ct) + "</D:getcontenttype>", true
+	case "supportedlock":
+		return "<D:supportedlock/>", true
+	case "lockdiscovery":
+		return "<D:lockdiscovery/>", true
+	}
+	return "", false
+}
+
+func writeWebDAVPropstats(b *strings.Builder, item *File, mode propfindMode, requested []xml.Name) {
+	switch mode {
+	case propfindPropName:
+		b.WriteString("    <D:propstat>\n      <D:prop>\n")
+		b.WriteString("        <D:displayname/>\n        <D:getlastmodified/>\n        <D:creationdate/>\n        <D:resourcetype/>\n        <D:getetag/>\n        <D:getcontenttype/>\n")
+		if !item.IsDir {
+			b.WriteString("        <D:getcontentlength/>\n")
+		}
+		b.WriteString("      </D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n")
+	case propfindSelected:
+		var found []string
+		var missing []xml.Name
+		for _, p := range requested {
+			if val, ok := webdavPropValue(item, p); ok {
+				found = append(found, val)
+			} else {
+				missing = append(missing, p)
+			}
+		}
+		if len(found) > 0 || len(missing) == 0 {
+			b.WriteString("    <D:propstat>\n      <D:prop>\n")
+			for _, f := range found {
+				b.WriteString("        " + f + "\n")
+			}
+			b.WriteString("      </D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n")
+		}
+		if len(missing) > 0 {
+			b.WriteString("    <D:propstat>\n      <D:prop>\n")
+			for _, idxName := range missing {
+				if idxName.Space == "DAV:" || idxName.Space == "" {
+					b.WriteString("        <D:" + xmlEscape(idxName.Local) + "/>\n")
+				} else {
+					b.WriteString(fmt.Sprintf("        <%s xmlns=%q/>\n", xmlEscape(idxName.Local), idxName.Space))
+				}
+			}
+			b.WriteString("      </D:prop>\n      <D:status>HTTP/1.1 404 Not Found</D:status>\n    </D:propstat>\n")
+		}
+	default:
+		allNames := []string{"displayname", "getlastmodified", "creationdate", "resourcetype", "getetag", "getcontenttype"}
+		if !item.IsDir {
+			allNames = append(allNames, "getcontentlength")
+		}
+		b.WriteString("    <D:propstat>\n      <D:prop>\n")
+		for _, local := range allNames {
+			if val, ok := webdavPropValue(item, xml.Name{Space: "DAV:", Local: local}); ok {
+				b.WriteString("        " + val + "\n")
+			}
+		}
+		b.WriteString("      </D:prop>\n      <D:status>HTTP/1.1 200 OK</D:status>\n    </D:propstat>\n")
+	}
 }
 
 // ============================================================================
@@ -493,28 +708,146 @@ type s3CommonPrefix struct {
 	Prefix string `xml:"Prefix"`
 }
 
+// verifyS3WriteAccess enforces readonly + optional -apikey on outbound /s3/ writes/deletes,
+// accepting X-API-Key, Bearer token, OR a valid AWS Signature V4 Authorization header signed with secret=apikey.
+func verifyS3WriteAccess(w http.ResponseWriter, r *http.Request) bool {
+	if SETTINGS.Get("readonly") == "true" {
+		ErrorResponse(w, "Server is in read-only mode", http.StatusForbidden)
+		return false
+	}
+	apiKey := SETTINGS.Get("apikey")
+	if apiKey == "" || apiKey == "not-set" {
+		return true
+	}
+	if r.Header.Get("X-API-Key") == apiKey || strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") == apiKey {
+		return true
+	}
+	if verifyIncomingSigV4(r, apiKey) {
+		return true
+	}
+	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>Access Denied</Message></Error>`))
+	return false
+}
+
+func verifyIncomingSigV4(r *http.Request, secretKey string) bool {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 ") {
+		return false
+	}
+	rest := strings.TrimPrefix(auth, "AWS4-HMAC-SHA256 ")
+	fields := make(map[string]string)
+	for _, part := range strings.Split(rest, ",") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) == 2 {
+			fields[strings.TrimSpace(kv[0])] = strings.TrimSpace(kv[1])
+		}
+	}
+	cred := fields["Credential"]
+	signedHdrsStr := fields["SignedHeaders"]
+	gotSig := fields["Signature"]
+	if cred == "" || signedHdrsStr == "" || gotSig == "" {
+		return false
+	}
+	credParts := strings.Split(cred, "/")
+	if len(credParts) != 5 || credParts[4] != "aws4_request" {
+		return false
+	}
+	dateStamp, region, service := credParts[1], credParts[2], credParts[3]
+	amzDate := r.Header.Get("x-amz-date")
+	if amzDate == "" {
+		amzDate = r.Header.Get("Date")
+	}
+	payloadHash := r.Header.Get("x-amz-content-sha256")
+	if payloadHash == "" {
+		payloadHash = "UNSIGNED-PAYLOAD"
+	}
+
+	canonicalURI := awsEncodePath(r.URL.Path)
+	q := r.URL.Query()
+	qKeys := make([]string, 0, len(q))
+	for k := range q {
+		qKeys = append(qKeys, k)
+	}
+	sort.Strings(qKeys)
+	var qParts []string
+	for _, k := range qKeys {
+		vals := q[k]
+		sort.Strings(vals)
+		for _, v := range vals {
+			qParts = append(qParts, awsEscape(k)+"="+awsEscape(v))
+		}
+	}
+	canonicalQuery := strings.Join(qParts, "&")
+
+	hdrNames := strings.Split(signedHdrsStr, ";")
+	var canonHdrs strings.Builder
+	for _, hn := range hdrNames {
+		hn = strings.ToLower(strings.TrimSpace(hn))
+		var val string
+		if hn == "host" {
+			val = r.Host
+		} else {
+			val = strings.Join(r.Header.Values(hn), ",")
+		}
+		val = strings.Join(strings.Fields(strings.TrimSpace(val)), " ")
+		canonHdrs.WriteString(hn + ":" + val + "\n")
+	}
+
+	canonicalReq := strings.Join([]string{
+		r.Method,
+		canonicalURI,
+		canonicalQuery,
+		canonHdrs.String(),
+		signedHdrsStr,
+		payloadHash,
+	}, "\n")
+
+	credScope := strings.Join([]string{dateStamp, region, service, "aws4_request"}, "/")
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256",
+		amzDate,
+		credScope,
+		sha256Hex([]byte(canonicalReq)),
+	}, "\n")
+
+	kDate := hmacSHA256([]byte("AWS4"+secretKey), dateStamp)
+	kRegion := hmacSHA256(kDate, region)
+	kService := hmacSHA256(kRegion, service)
+	kSigning := hmacSHA256(kService, "aws4_request")
+	wantSig := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+	return subtle.ConstantTimeCompare([]byte(strings.ToLower(gotSig)), []byte(wantSig)) == 1
+}
+
 func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	if SETTINGS.Get("s3-api") != "true" {
 		http.NotFound(w, r)
 		return
 	}
 	setHeader(w)
-	trimmed := strings.TrimPrefix(r.URL.Path, "/s3")
-	trimmed = strings.TrimLeft(trimmed, "/")
+	decodedRel, decErr := decodeSubPath(r, "/s3")
+	if decErr != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	trimmed := strings.TrimLeft(decodedRel, "/")
 
-	// Support path-style /s3/<bucket> and /s3/<bucket>/<key...>, as well as bucketless /s3/<key...>
+	// Path-style /s3/<bucket> and /s3/<bucket>/<key...>, with fallback for bucketless /s3/<file-at-root>
 	key := trimmed
 	bucketName := "silo"
 	if key != "" {
 		if slash := strings.IndexByte(key, '/'); slash < 0 {
-			if _, isFile := Cache.Get("/" + key); !isFile {
+			f, exists := Cache.Get("/" + key)
+			if !exists || f.IsDir {
 				bucketName = key
 				key = ""
 			}
 		} else {
 			firstSeg := key[:slash]
 			rest := key[slash+1:]
-			if _, isFullFile := Cache.Get("/" + key); !isFullFile {
+			f, exists := Cache.Get("/" + key)
+			if !exists || f.IsDir {
 				bucketName = firstSeg
 				key = rest
 			}
@@ -543,7 +876,7 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		serveFileFromStorage(w, r, f)
 	case http.MethodPut:
-		if !checkWriteAccess(w, r) {
+		if !verifyS3WriteAccess(w, r) {
 			return
 		}
 		defer r.Body.Close()
@@ -552,18 +885,26 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 			ErrorResponse(w, "Invalid S3 key", http.StatusBadRequest)
 			return
 		}
-		fname := cleanFilename(parts[len(parts)-1])
+		fname := parts[len(parts)-1]
 		dirs := parts[:len(parts)-1]
 		if ActiveStorage == nil {
 			ActiveStorage = initStorage()
 		}
-		if _, _, err := ActiveStorage.Put(r.Context(), dirs, fname, r.Body); err != nil {
+		var bodyReader io.Reader = r.Body
+		if strings.Contains(r.Header.Get("Content-Encoding"), "aws-chunked") ||
+			strings.HasPrefix(r.Header.Get("x-amz-content-sha256"), "STREAMING-") {
+			bodyReader = newAWSChunkedReader(r.Body)
+		}
+		hasher := md5.New()
+		tee := io.TeeReader(bodyReader, hasher)
+		if _, _, err := ActiveStorage.Put(r.Context(), dirs, fname, tee); err != nil {
 			ErrorResponse(w, "Unable to store object", http.StatusBadRequest)
 			return
 		}
+		w.Header().Set("ETag", `"`+hex.EncodeToString(hasher.Sum(nil))+`"`)
 		w.WriteHeader(http.StatusOK)
 	case http.MethodDelete:
-		if !checkWriteAccess(w, r) {
+		if !verifyS3WriteAccess(w, r) {
 			return
 		}
 		f, ok := Cache.Get(cacheKey)
@@ -684,6 +1025,65 @@ func equalSlice(a, b []string) bool {
 
 func toSlashPath(p string) string {
 	return strings.ReplaceAll(p, "\\", "/")
+}
+
+// awsChunkedReader decodes AWS SigV4 streaming payload frames ("<hex-len>;chunk-signature=...\r\n<bytes>\r\n")
+// synchronously with zero background goroutines (preventing pipe/goroutine leaks on early close or malformed input).
+type awsChunkedReader struct {
+	br        *bufio.Reader
+	remaining int64
+	needCRLF  bool
+	eof       bool
+}
+
+func newAWSChunkedReader(r io.Reader) io.Reader {
+	return &awsChunkedReader{br: bufio.NewReader(r)}
+}
+
+func (a *awsChunkedReader) Read(p []byte) (int, error) {
+	if a.eof {
+		return 0, io.EOF
+	}
+	for a.remaining == 0 {
+		if a.needCRLF {
+			if _, err := a.br.ReadString('\n'); err != nil {
+				return 0, err
+			}
+			a.needCRLF = false
+		}
+		line, err := a.br.ReadString('\n')
+		if err != nil {
+			return 0, err
+		}
+		header := strings.TrimSpace(line)
+		if semi := strings.IndexByte(header, ';'); semi >= 0 {
+			header = strings.TrimSpace(header[:semi])
+		}
+		if header == "" || len(header) > 16 {
+			return 0, errors.New("invalid aws-chunked header")
+		}
+		sz, err := strconv.ParseInt(header, 16, 64)
+		if err != nil || sz < 0 {
+			return 0, errors.New("invalid aws-chunked size")
+		}
+		if sz == 0 {
+			a.eof = true
+			return 0, io.EOF
+		}
+		a.remaining = sz
+		a.needCRLF = true
+	}
+
+	toRead := int64(len(p))
+	if toRead > a.remaining {
+		toRead = a.remaining
+	}
+	n, err := a.br.Read(p[:toRead])
+	a.remaining -= int64(n)
+	if errors.Is(err, io.EOF) && a.remaining > 0 {
+		return n, io.ErrUnexpectedEOF
+	}
+	return n, err
 }
 
 var _ = path.Join

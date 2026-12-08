@@ -1100,7 +1100,13 @@ function renderPreviewStage(mode) {
 
 function renderShadowMetaSidebar(file) {
   const meta = file.Meta;
-  if (!meta || (!meta.Title && !meta.Description && !meta.Tags?.length && !meta.SHA256)) {
+  const hasAny = meta && (
+    meta.Title || meta.Description || meta.Tags?.length || meta.SHA256 ||
+    meta.Artist || meta.Album || meta.Genre || meta.Track || meta.Year ||
+    meta.DurationSec || meta.Width || meta.Height || meta.BitrateKbps ||
+    meta.VideoCodec || meta.AudioCodec || meta.DLNAProfile
+  );
+  if (!hasAny) {
     els.previewShadowSection.hidden = true;
     els.previewShadowContent.innerHTML = '';
     return;
@@ -1112,6 +1118,26 @@ function renderShadowMetaSidebar(file) {
   }
   if (meta.Description) {
     parts.push(`<p class="shadow-desc">${escapeHtml(meta.Description)}</p>`);
+  }
+  const techChips = [];
+  if (meta.Artist) techChips.push(`Artist: ${meta.Artist}`);
+  if (meta.Album) techChips.push(`Album: ${meta.Album}`);
+  if (meta.Track) techChips.push(`Track ${meta.Disc ? `${meta.Disc}-` : ''}${meta.Track}`);
+  if (meta.Year) techChips.push(`${meta.Year}`);
+  if (meta.Genre) techChips.push(meta.Genre);
+  if (meta.DurationSec) {
+    const tot = Math.round(meta.DurationSec);
+    const mm = Math.floor(tot / 60);
+    const ss = String(tot % 60).padStart(2, '0');
+    techChips.push(`${mm}:${ss}`);
+  }
+  if (meta.Width && meta.Height) techChips.push(`${meta.Width}×${meta.Height}`);
+  if (meta.VideoCodec) techChips.push(meta.VideoCodec.toUpperCase());
+  if (meta.AudioCodec) techChips.push(meta.AudioCodec.toUpperCase());
+  if (meta.BitrateKbps) techChips.push(`${meta.BitrateKbps} kbps`);
+  if (meta.DLNAProfile) techChips.push(meta.DLNAProfile);
+  if (techChips.length > 0) {
+    parts.push(renderTagsHtml(techChips, 20));
   }
   if (Array.isArray(meta.Tags) && meta.Tags.length > 0) {
     parts.push(renderTagsHtml(meta.Tags, 20));

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -20,6 +21,9 @@ import (
 
 //go:embed web/*
 var webFS embed.FS
+
+//go:embed index.html
+var legacyIndexHTML []byte
 
 var videoTmpl = template.Must(template.New("video").Parse(`<!DOCTYPE html>
 <html>
@@ -128,7 +132,7 @@ func serveFileFromStorage(w http.ResponseWriter, r *http.Request, file *File) {
 	if ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}
-	setDLNAStreamHeaders(w, r, ct)
+	setDLNAStreamHeaders(w, r, file, ct)
 	http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), rsc)
 }
 
@@ -423,10 +427,13 @@ func cycleRest(w http.ResponseWriter, r *http.Request) {
 // Subtitles (.srt -> WebVTT on the fly) & Opt-in Container Remuxing (ffmpeg)
 // ============================================================================
 
+const maxSubtitleBytes = 10 << 20
+
 func convertSRTToVTT(r io.Reader) string {
 	var b strings.Builder
 	b.WriteString("WEBVTT\n\n")
-	scanner := bufio.NewScanner(r)
+	scanner := bufio.NewScanner(io.LimitReader(r, maxSubtitleBytes))
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), "\r")
 		line = strings.TrimPrefix(line, "\ufeff")
@@ -447,6 +454,10 @@ func vttRest(w http.ResponseWriter, r *http.Request) {
 	file, ok := Cache.Get(key)
 	if !ok || file.IsDir {
 		ErrorResponse(w, "Subtitle not found", http.StatusNotFound)
+		return
+	}
+	if file.Size > maxSubtitleBytes {
+		ErrorResponse(w, "Subtitle exceeds size limit", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if ActiveStorage == nil {
@@ -474,6 +485,8 @@ func hasFFmpeg() bool {
 	return err == nil
 }
 
+var remuxSem = make(chan struct{}, 4)
+
 func remuxRest(w http.ResponseWriter, r *http.Request) {
 	setHeader(w)
 	if SETTINGS.Get("remux") != "true" || !hasFFmpeg() {
@@ -493,25 +506,54 @@ func remuxRest(w http.ResponseWriter, r *http.Request) {
 	if ActiveStorage == nil {
 		ActiveStorage = initStorage()
 	}
-	src, err := ActiveStorage.Open(r.Context(), file)
-	if err != nil {
-		ErrorResponse(w, "File not found", http.StatusNotFound)
+
+	select {
+	case remuxSem <- struct{}{}:
+		defer func() { <-remuxSem }()
+	case <-r.Context().Done():
 		return
 	}
-	defer src.Close()
+
+	// If backed by LocalStorage (or cached local file), pass the seekable OS file path directly
+	// to ffmpeg so non-faststart MP4/MOV files (moov atom at EOF) remux cleanly!
+	inputSpec := "pipe:0"
+	var src io.ReadSeekCloser
+	if file.AbsPath != "" {
+		if st, statErr := os.Stat(file.fullPath()); statErr == nil && !st.IsDir() {
+			inputSpec = file.fullPath()
+		}
+	}
+	if inputSpec == "pipe:0" {
+		opened, openErr := ActiveStorage.Open(r.Context(), file)
+		if openErr != nil {
+			ErrorResponse(w, "File not found", http.StatusNotFound)
+			return
+		}
+		defer opened.Close()
+		if osf, isOSFile := opened.(*os.File); isOSFile {
+			if st, statErr := osf.Stat(); statErr == nil && st.Mode().IsRegular() {
+				inputSpec = osf.Name()
+			}
+		}
+		if inputSpec == "pipe:0" {
+			src = opened
+		}
+	}
 
 	cmd := exec.CommandContext(
 		r.Context(),
 		"ffmpeg",
 		"-loglevel", "error",
-		"-i", "pipe:0",
+		"-i", inputSpec,
 		"-c:v", "copy",
 		"-c:a", "aac",
-		"-movflags", "frag_keyframe+empty_moov",
+		"-movflags", "frag_keyframe+empty_moov+default_base_moof",
 		"-f", "mp4",
 		"pipe:1",
 	)
-	cmd.Stdin = src
+	if src != nil {
+		cmd.Stdin = src
+	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		ErrorResponse(w, "Unable to initialize remux stream", http.StatusInternalServerError)
@@ -521,8 +563,21 @@ func remuxRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Unable to start ffmpeg", http.StatusInternalServerError)
 		return
 	}
+	// Read initial bytes before committing 200 OK so immediate container/moov failures return 502!
+	firstChunk := make([]byte, 4096)
+	nFirst, firstErr := stdout.Read(firstChunk)
+	if nFirst == 0 {
+		_ = cmd.Wait()
+		if firstErr != nil && firstErr != io.EOF {
+			ErrorResponse(w, "Unable to remux media stream", http.StatusBadGateway)
+			return
+		}
+		ErrorResponse(w, "Unable to remux media stream", http.StatusBadGateway)
+		return
+	}
 	w.Header().Set("Content-Type", "video/mp4")
 	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(firstChunk[:nFirst])
 	_, _ = io.Copy(w, stdout)
 	_ = cmd.Wait()
 }
