@@ -515,8 +515,6 @@ body {
   border-left: 0;
   border-right: 0;
   border-top: 0;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 64px;
   transition: background 0.2s var(--ease-expo), border-color 0.2s;
 }
 
@@ -666,8 +664,6 @@ body {
   text-align: left;
   padding: 0;
   color: var(--ink);
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
   transition: border-color 0.25s var(--ease-expo), transform 0.25s var(--ease-expo);
 }
 

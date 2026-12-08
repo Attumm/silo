@@ -11,8 +11,8 @@ jobs:
     name: "Gate 1: Go Static, Race, >=80% Coverage & Fuzz"
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.24"
       - name: Install ffmpeg for enricher & remux unit tests
@@ -25,6 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: go-gate
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Run Multi-Container Protocol & Headless Chromium Playwright Gate
         run: make test-docker

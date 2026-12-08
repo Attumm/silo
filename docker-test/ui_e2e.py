@@ -113,7 +113,7 @@ def run_ui_e2e() -> None:
         print("  [OK] /themeforest/ (Real KB/MB sizes, real dates, #viewSize sum, 1280x720 <video> decoded, 0 errors)")
 
         # 4. /codrops/ (Previously broken: sizes were '—' and dates were '1970-01-21')
-        ctx = browser.new_context()
+        ctx = browser.new_context(viewport={"width": 1440, "height": 900})
         page = ctx.new_page()
         errs = []
         attach_strict_guards(page, "/codrops/", errs)
@@ -124,6 +124,7 @@ def run_ui_e2e() -> None:
         page.locator(".index-row", has_text="SciFi").click()
         vid_row = page.locator(".index-row", has_text="preview.webm")
         vid_row.wait_for(timeout=10000)
+        vid_row.scroll_into_view_if_needed()
         row_size = vid_row.locator(".index-row__size").inner_text()
         row_date = vid_row.locator(".index-row__date").inner_text()
         assert ("KB" in row_size or "MB" in row_size) and "—" not in row_size, f"[/codrops/] broken size: {row_size}"
