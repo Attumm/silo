@@ -106,20 +106,62 @@ func filterDirs(items []ListFile, filters []string) []ListFile {
 }
 
 func sortBy(items []ListFile, attr string) {
+	sizeOf := func(s string) int64 {
+		n, _ := strconv.ParseInt(s, 10, 64)
+		return n
+	}
 	sortFuncs := map[string]func(int, int) bool{
-		"name":  func(i, j int) bool { return items[i].Name < items[j].Name },
-		"-name": func(i, j int) bool { return items[i].Name > items[j].Name },
+		"name":  func(i, j int) bool { return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name) },
+		"-name": func(i, j int) bool { return strings.ToLower(items[i].Name) > strings.ToLower(items[j].Name) },
 		"-date": func(i, j int) bool { return items[i].ModDate < items[j].ModDate },
 		"date":  func(i, j int) bool { return items[i].ModDate > items[j].ModDate },
+		"size":  func(i, j int) bool { return sizeOf(items[i].SizeBytes) < sizeOf(items[j].SizeBytes) },
+		"-size": func(i, j int) bool { return sizeOf(items[i].SizeBytes) > sizeOf(items[j].SizeBytes) },
 	}
 	if sortFunc, found := sortFuncs[attr]; found {
 		sort.Slice(items, sortFunc)
 	}
 }
 
+func filterByType(items []ListFile, mediaType string) []ListFile {
+	if mediaType == "" || mediaType == "all" {
+		return items
+	}
+	out := []ListFile{}
+	for _, item := range items {
+		if item.IsDir {
+			continue
+		}
+		ct := strings.ToLower(item.ContentType)
+		switch mediaType {
+		case "image":
+			if strings.HasPrefix(ct, "image/") {
+				out = append(out, item)
+			}
+		case "video":
+			if strings.HasPrefix(ct, "video/") {
+				out = append(out, item)
+			}
+		case "audio":
+			if strings.HasPrefix(ct, "audio/") {
+				out = append(out, item)
+			}
+		case "document":
+			if strings.HasPrefix(ct, "text/") || strings.Contains(ct, "pdf") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") {
+				out = append(out, item)
+			}
+		default:
+			if strings.Contains(ct, strings.ToLower(mediaType)) {
+				out = append(out, item)
+			}
+		}
+	}
+	return out
+}
+
 func setHeader(w http.ResponseWriter) {
 	cors := SETTINGS.Get("cors")
-	if cors == "not-set" {
+	if cors != "" && cors != "not-set" {
 		w.Header().Set("Access-Control-Allow-Origin", cors)
 	}
 	w.Header().Set("Last-Update", strconv.Itoa(Cache.LastCycleSec()))
