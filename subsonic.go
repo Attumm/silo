@@ -339,7 +339,7 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 	format := strings.ToLower(r.FormValue("f"))
 	if format == "json" || format == "jsonp" {
 		env.Type = "silo"
-		env.ServerVersion = "1.0.0"
+		env.ServerVersion = Version()
 		env.OpenSubsonic = true
 		payload := map[string]any{"subsonic-response": env}
 		if env.Extensions != nil {
@@ -367,7 +367,7 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 	}
 
 	env.Type = "silo"
-	env.ServerVersion = "1.0.0"
+	env.ServerVersion = Version()
 	env.OpenSubsonic = true
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

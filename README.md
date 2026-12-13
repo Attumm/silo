@@ -1,8 +1,15 @@
 # silo
 
-Lightweight, zero-dependency Go storage and retrieval server.
+[![Release](https://img.shields.io/github/v/release/Attumm/silo)](https://github.com/Attumm/silo/releases)
+[![Quality Gate](https://github.com/Attumm/silo/actions/workflows/ci.yml/badge.svg)](https://github.com/Attumm/silo/actions/workflows/ci.yml)
+[![Build and Release](https://github.com/Attumm/silo/actions/workflows/release.yml/badge.svg)](https://github.com/Attumm/silo/actions/workflows/release.yml)
+[![Documentation](https://img.shields.io/badge/docs-sphinx-blue.svg)](https://attumm.github.io/silo/)
+[![Zero Go Dependencies](https://img.shields.io/badge/go.mod-0%20dependencies-00ADD8.svg)](./go.mod)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-`silo` indexes a storage backend (local filesystem or S3-compatible object storage) into a **read-only in-memory `Cache`** via a controlled background sync loop, and exposes that index across a unified JSON REST API, bundled zero-npm web UIs, and standard media/file protocols (**VLC XSPF, M3U8, Podcast/Media RSS 2.0, OPDS 1.2, WebDAV, S3 `ListObjectsV2`, WebVTT subtitles, and Autoindex HTML**).
+Lightweight, zero-dependency Go storage and retrieval server — **[Full Documentation](https://attumm.github.io/silo/)**.
+
+`silo` indexes a storage backend (local filesystem or S3-compatible object storage) into a **read-only in-memory `Cache`** via a controlled background sync loop, and exposes that index across a unified JSON REST API, bundled zero-npm web UIs, and standard media/file protocols (**DLNA/UPnP Smart TVs, OpenSubsonic, VLC XSPF, M3U8, Podcast/Media RSS 2.0, OPDS 1.2, WebDAV, S3 `ListObjectsV2`, WebVTT subtitles, and Autoindex HTML**).
 
 ---
 
@@ -15,20 +22,32 @@ Lightweight, zero-dependency Go storage and retrieval server.
 
 ---
 
-## Quick Start
+## Installation & Quick Start
 
-### Run Locally
+### Install Prebuilt Binary (macOS & Linux — SHA-256 Verified)
+```bash
+curl -fsSL https://raw.githubusercontent.com/Attumm/silo/master/scripts/install.sh | sh
+```
+*(Prebuilt static archives for **macOS** `arm64`/`amd64`, **Linux** `amd64`/`arm64`/`armv7`, and **Windows** `amd64`/`arm64` are available on [GitHub Releases](https://github.com/Attumm/silo/releases).)*
+
+### Install via Go Toolchain (Go 1.24+)
+```bash
+CGO_ENABLED=0 go install github.com/Attumm/silo@latest
+```
+
+### Run Locally From Source
 ```bash
 go build -o silo .
 ./silo -base /path/to/files -host 127.0.0.1:8000
 ```
 
-### Run with Docker Compose
+### Run With Docker / GHCR (`linux/amd64`, `linux/arm64`)
 ```bash
-mkdir -p files
-docker compose up --build -d
+docker run -d --name silo -p 8000:8000 -v "$PWD/files:/files:ro" ghcr.io/attumm/silo:latest
+# Or build locally with Docker Compose:
+mkdir -p files && docker compose up --build -d
 ```
-Then open `http://127.0.0.1:8000/` (or `http://127.0.0.1:8000/modern/`).
+Then open `http://127.0.0.1:8000/` (or `http://127.0.0.1:8000/modern/`). See [CONTRIBUTING.md](./CONTRIBUTING.md), [RELEASING.md](./RELEASING.md), and [SECURITY.md](./SECURITY.md) for development and release workflows.
 
 ---
 

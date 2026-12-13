@@ -295,6 +295,7 @@ func healthRest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	json.NewEncoder(w).Encode(map[string]any{
 		"status":    "ok",
+		"version":   Version(),
 		"backend":   SETTINGS.Get("backend"),
 		"items":     Cache.Length(),
 		"lastCycle": Cache.LastCycleSec(),

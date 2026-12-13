@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log"
 	"net/http"
@@ -105,7 +106,12 @@ func newRouter() *http.ServeMux {
 }
 
 func main() {
+	showVersion := flag.Bool("version", false, "Print silo version and exit")
 	SETTINGS.Parse()
+	if *showVersion {
+		fmt.Println(VersionBanner())
+		return
+	}
 	if SETTINGS.Get("enrich") == "true" {
 		n, err := enrichLocalArchive(context.Background(), SETTINGS.Get("base"))
 		if err != nil {
@@ -116,7 +122,7 @@ func main() {
 	}
 	ActiveStorage = initStorage()
 
-	fmt.Println("Start server:", SETTINGS.Get("host"))
+	fmt.Println("Start server:", SETTINGS.Get("host"), "(silo v"+Version()+")")
 	fmt.Println("Backend:", SETTINGS.Get("backend"))
 	if SETTINGS.Get("backend") == "local" {
 		fmt.Println("File path:", SETTINGS.Get("base"))

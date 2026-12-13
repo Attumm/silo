@@ -1,0 +1,9 @@
+/silo
+/silo.exe
+/silo.test
+/dist/
+/docs/build/
+/.venv_docs/
+*.pprof
+*.cov
+.DS_Store

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: ["**"]
 
+permissions:
+  contents: read
+
 jobs:
   go-gate:
     name: "Gate 1: Go Static, Race, Zero-Syscall Cache, >=80% Coverage, Fuzz & Bench/Pprof"

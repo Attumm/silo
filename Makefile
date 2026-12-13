@@ -1,4 +1,7 @@
-.PHONY: quality-gate check test-go fuzz bench profile test-docker hooks
+.PHONY: build quality-gate check test-go fuzz bench profile test-docker release-dry-run docs view-docs hooks
+
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o silo .
 
 quality-gate:
 	./scripts/quality-gate.sh
@@ -25,6 +28,15 @@ test-docker:
 	docker compose -f docker-compose.test.yml build
 	docker compose -f docker-compose.test.yml run --rm tester
 	docker compose -f docker-compose.test.yml down -v --remove-orphans
+
+release-dry-run:
+	./scripts/build_release.sh "$$(tr -d '[:space:]' < VERSION)-pre"
+
+docs:
+	./scripts/build_docs.sh
+
+view-docs:
+	./scripts/view_docs.sh
 
 hooks:
 	git config core.hooksPath .githooks
