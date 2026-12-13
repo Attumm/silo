@@ -2,7 +2,7 @@ baseURL = "https://attumm.github.io/silo/"
 languageCode = "en-us"
 title = "silo Documentation"
 canonifyURLs = false
-relativeURLs = true
+relativeURLs = false
 disableKinds = ["taxonomy", "term", "RSS"]
 
 [params]
