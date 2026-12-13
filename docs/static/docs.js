@@ -35,24 +35,39 @@
     pre.appendChild(btn);
   });
 
-  // 4. OS & CPU Auto-Detected One-Click GitHub Binary Downloader
+  // 4. OS & CPU Auto-Detected One-Click GitHub Downloader (Native Desktop App + CLI Binary)
   var dlBox = document.getElementById("osDownloadBox");
   if (dlBox) {
     var repo = dlBox.getAttribute("data-repo") || "Attumm/silo";
     var badgeEl = document.getElementById("osDetectedBadge");
+    var desktopBtn = document.getElementById("osDesktopDownloadBtn");
+    var desktopLabelEl = document.getElementById("osDesktopDownloadLabel");
+    var desktopSubEl = document.getElementById("osDesktopDownloadSub");
+    var desktopPlatRow = document.getElementById("osDesktopPlatformLinks");
     var primaryBtn = document.getElementById("osDownloadBtn");
     var labelEl = document.getElementById("osDownloadLabel");
     var subEl = document.getElementById("osDownloadSub");
     var platRow = document.getElementById("osPlatformLinks");
 
     var platforms = [
-      { id: "darwin_arm64",  label: "macOS (Apple Silicon)", short: "macOS Apple Silicon", ext: "tar.gz" },
-      { id: "darwin_amd64",  label: "macOS (Intel)",         short: "macOS Intel",         ext: "tar.gz" },
-      { id: "linux_amd64",   label: "Linux (x86_64)",        short: "Linux x86_64",        ext: "tar.gz" },
-      { id: "linux_arm64",   label: "Linux (ARM64 / Pi)",    short: "Linux ARM64",         ext: "tar.gz" },
-      { id: "linux_armv7",   label: "Linux (ARMv7)",         short: "Linux ARMv7",         ext: "tar.gz" },
-      { id: "windows_amd64", label: "Windows (64-bit)",      short: "Windows x64 (.zip)",  ext: "zip" },
-      { id: "windows_arm64", label: "Windows (ARM64)",       short: "Windows ARM64 (.zip)",ext: "zip" }
+      { id: "darwin_arm64",  label: "macOS (Apple Silicon)", short: "macOS Apple Silicon", ext: "tar.gz", desktopFile: function (v) { return "Silo-" + v + "-macOS-arm64.dmg"; },         desktopHint: "macOS .dmg · WKWebView + Menu Bar" },
+      { id: "darwin_amd64",  label: "macOS (Intel)",         short: "macOS Intel",         ext: "tar.gz", desktopFile: function (v) { return "Silo-" + v + "-macOS-amd64.dmg"; },         desktopHint: "macOS .dmg · WKWebView + Menu Bar" },
+      { id: "windows_amd64", label: "Windows (64-bit)",      short: "Windows x64 (.zip)",  ext: "zip",    desktopFile: function (v) { return "Silo-" + v + "-Windows-x64.exe"; },         desktopHint: "Windows .exe · WebView2 + System Tray" },
+      { id: "windows_arm64", label: "Windows (ARM64)",       short: "Windows ARM64 (.zip)",ext: "zip",    desktopFile: function (v) { return "Silo-" + v + "-Windows-arm64.exe"; },       desktopHint: "Windows .exe · WebView2 + System Tray" },
+      { id: "linux_amd64",   label: "Linux (x86_64)",        short: "Linux x86_64",        ext: "tar.gz", desktopFile: function (v) { return "Silo-" + v + "-Linux-x86_64.AppImage"; },   desktopHint: "Linux .AppImage · WebKit2GTK + Tray" },
+      { id: "linux_arm64",   label: "Linux (ARM64 / Pi)",    short: "Linux ARM64",         ext: "tar.gz", desktopFile: function (v) { return "Silo-" + v + "-Linux-aarch64.AppImage"; },  desktopHint: "Linux .AppImage · WebKit2GTK + Tray" },
+      { id: "linux_armv7",   label: "Linux (ARMv7)",         short: "Linux ARMv7",         ext: "tar.gz", desktopFile: null, desktopHint: "" }
+    ];
+
+    var desktopExtraLinks = [
+      { id: "darwin_arm64",  label: "macOS Apple Silicon (.dmg)", fn: function (v) { return "Silo-" + v + "-macOS-arm64.dmg"; } },
+      { id: "darwin_amd64",  label: "macOS Intel (.dmg)",         fn: function (v) { return "Silo-" + v + "-macOS-amd64.dmg"; } },
+      { id: "windows_amd64", label: "Windows x64 (.exe)",         fn: function (v) { return "Silo-" + v + "-Windows-x64.exe"; } },
+      { id: "windows_arm64", label: "Windows ARM64 (.exe)",       fn: function (v) { return "Silo-" + v + "-Windows-arm64.exe"; } },
+      { id: "linux_amd64",   label: "Linux x86_64 (.AppImage)",   fn: function (v) { return "Silo-" + v + "-Linux-x86_64.AppImage"; } },
+      { id: "linux_amd64",   label: "Ubuntu/Debian x64 (.deb)",   fn: function (v) { return "silo-desktop_" + v + "_amd64.deb"; } },
+      { id: "linux_arm64",   label: "Linux ARM64 (.AppImage)",    fn: function (v) { return "Silo-" + v + "-Linux-aarch64.AppImage"; } },
+      { id: "linux_arm64",   label: "Ubuntu/Debian ARM64 (.deb)", fn: function (v) { return "silo-desktop_" + v + "_arm64.deb"; } }
     ];
 
     function findPlatform(id) {
@@ -104,34 +119,49 @@
       assetsByName: {}
     };
 
-    function assetUrlFor(p) {
-      var fname = "silo_" + releaseState.ver + "_" + p.id + "." + p.ext;
+    function urlForFile(fname) {
       if (releaseState.assetsByName[fname]) {
         return releaseState.assetsByName[fname];
       }
       return "https://github.com/" + repo + "/releases/download/" + releaseState.tag + "/" + fname;
     }
 
+    function assetUrlFor(p) {
+      return urlForFile("silo_" + releaseState.ver + "_" + p.id + "." + p.ext);
+    }
+
     function checksumUrl() {
-      if (releaseState.assetsByName["SHA256SUMS"]) {
-        return releaseState.assetsByName["SHA256SUMS"];
-      }
-      return "https://github.com/" + repo + "/releases/download/" + releaseState.tag + "/SHA256SUMS";
+      return urlForFile("SHA256SUMS");
     }
 
     function renderDownloader() {
       var active = findPlatform(currentTargetId);
-      var fname = "silo_" + releaseState.ver + "_" + active.id + "." + active.ext;
-      var url = assetUrlFor(active);
+      var cliName = "silo_" + releaseState.ver + "_" + active.id + "." + active.ext;
+      var desktopTarget = active.desktopFile ? active : findPlatform("linux_arm64");
+      var desktopName = desktopTarget.desktopFile(releaseState.ver);
       var tagBadge = releaseState.tag === "nightly" ? "latest master build" : releaseState.tag;
 
       if (badgeEl) badgeEl.textContent = "Detected OS: " + active.label + " · " + tagBadge;
-      if (primaryBtn) primaryBtn.href = url;
-      if (labelEl) labelEl.textContent = "Download for " + active.label;
-      if (subEl) subEl.textContent = fname + " · Static Binary";
+      if (desktopBtn) desktopBtn.href = urlForFile(desktopName);
+      if (desktopLabelEl) desktopLabelEl.textContent = "Desktop App for " + desktopTarget.label;
+      if (desktopSubEl) desktopSubEl.textContent = desktopName + " · " + desktopTarget.desktopHint;
+
+      if (primaryBtn) primaryBtn.href = assetUrlFor(active);
+      if (labelEl) labelEl.textContent = "CLI Binary for " + active.label;
+      if (subEl) subEl.textContent = cliName + " · Headless / NAS / Docker";
+
+      if (desktopPlatRow) {
+        var dHtml = '<span class="dl-plat-label">Desktop Installers:</span>';
+        desktopExtraLinks.forEach(function (item) {
+          var fn = item.fn(releaseState.ver);
+          var cls = "dl-plat-pill" + (fn === desktopName ? " detected" : "");
+          dHtml += '<a class="' + cls + '" href="' + urlForFile(fn) + '">' + item.label + "</a>";
+        });
+        desktopPlatRow.innerHTML = dHtml;
+      }
 
       if (platRow) {
-        var html = '<span class="dl-plat-label">All builds:</span>';
+        var html = '<span class="dl-plat-label">CLI Binaries:</span>';
         platforms.forEach(function (p) {
           var cls = "dl-plat-pill" + (p.id === active.id ? " detected" : "");
           html += '<a class="' + cls + '" href="' + assetUrlFor(p) + '">' + p.short + "</a>";
@@ -143,7 +173,6 @@
 
     renderDownloader();
 
-    // Refine architecture via Chromium User-Agent Client Hints when available
     if (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === "function") {
       navigator.userAgentData.getHighEntropyValues(["platform", "architecture"]).then(function (vals) {
         var p = String(vals.platform || "").toLowerCase();
@@ -159,7 +188,6 @@
       }).catch(function () {});
     }
 
-    // Resolve newest published GitHub Release (prefers official v* release, falls back to rolling nightly)
     function applyReleasesList(list) {
       if (!Array.isArray(list) || !list.length) return;
       var chosen = null;
@@ -190,7 +218,7 @@
       renderDownloader();
     }
 
-    var cacheKey = "silo-gh-releases-v1";
+    var cacheKey = "silo-gh-releases-v3";
     var cached = null;
     try { cached = sessionStorage.getItem(cacheKey); } catch (e) {}
     if (cached) {

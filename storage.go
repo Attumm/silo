@@ -65,6 +65,12 @@ func activeStorage() Storage {
 	return ActiveStorage
 }
 
+func setActiveStorage(s Storage) {
+	storageMu.Lock()
+	ActiveStorage = s
+	storageMu.Unlock()
+}
+
 func initStorage() Storage {
 	if strings.EqualFold(SETTINGS.Get("backend"), "s3") {
 		return &S3Storage{

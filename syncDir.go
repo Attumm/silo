@@ -6,7 +6,14 @@ import (
 	"log"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
+)
+
+var (
+	desktopSyncReqCh  = make(chan chan struct{}, 1)
+	desktopSyncTickCh = make(chan time.Duration, 1)
+	desktopSyncPaused atomic.Bool
 )
 
 func syncFiles(ctx context.Context) {
@@ -15,7 +22,9 @@ func syncFiles(ctx context.Context) {
 		interval = 600 * time.Second
 	}
 
-	syncOnce(ctx)
+	if !desktopSyncPaused.Load() {
+		syncOnce(ctx)
+	}
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -24,24 +33,35 @@ func syncFiles(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case newDur := <-desktopSyncTickCh:
+			if newDur > 0 {
+				ticker.Reset(newDur)
+			}
+		case ack := <-desktopSyncReqCh:
+			if !desktopSyncPaused.Load() {
+				syncOnce(ctx)
+			}
+			if ack != nil {
+				close(ack)
+			}
 		case <-ticker.C:
-			syncOnce(ctx)
+			if !desktopSyncPaused.Load() {
+				syncOnce(ctx)
+			}
 		}
 	}
 }
 
 func syncOnce(ctx context.Context) {
 	start := time.Now()
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
-	}
+	store := activeStorage()
 	if SETTINGS.Get("probe") == "true" && strings.EqualFold(SETTINGS.Get("backend"), "local") {
 		if n, err := enrichLocalArchive(ctx, SETTINGS.Get("base")); err == nil && n > 0 {
 			fmt.Printf("enriched %d media sidecar(s)\n", n)
 		}
 	}
 
-	fileChan, err := ActiveStorage.Walk(ctx)
+	fileChan, err := store.Walk(ctx)
 	if err != nil {
 		log.Printf("sync: walk error: %v", err)
 		return
@@ -54,7 +74,7 @@ func syncOnce(ctx context.Context) {
 	for file := range fileChan {
 		filePath := file.relativePath()
 		cachedFile, found := prevSnap.Get(filePath)
-		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) || !coverFileEqual(cachedFile.CoverFile, file.CoverFile) {
+		if !found || cachedFile.AbsPath != file.AbsPath || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) || !coverFileEqual(cachedFile.CoverFile, file.CoverFile) {
 			updateCache = true
 			if !file.IsDir && file.ContentType == "" {
 				file.SetContentType()
@@ -64,7 +84,7 @@ func syncOnce(ctx context.Context) {
 			items[filePath] = cachedFile
 		}
 	}
-	if checker, ok := ActiveStorage.(WalkErrorChecker); ok {
+	if checker, ok := store.(WalkErrorChecker); ok {
 		if walkErr := checker.LastWalkError(); walkErr != nil {
 			log.Printf("sync: preserving existing Cache (%d items) due to upstream walk error: %v", len(prevSnap.Items), walkErr)
 			return

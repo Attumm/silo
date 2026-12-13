@@ -78,9 +78,77 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  build-desktop-macos:
+    name: "Build Native macOS Desktop Disk Images (.dmg: WKWebView + Menu-Bar Tray)"
+    needs: [build-binaries]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+
+      - name: Build macOS .dmg installers (arm64 + amd64)
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          sys.path.insert(0, "scripts")
+          import package_desktop as pd
+          ver = "${{ needs.build-binaries.outputs.version }}"
+          out = pathlib.Path("dist/desktop-macos")
+          out.mkdir(parents=True, exist_ok=True)
+          import tempfile
+          with tempfile.TemporaryDirectory() as tmp:
+              pd.build_macos_dmgs(pathlib.Path("."), out, pathlib.Path(tmp), ver, pd.make_macos_icns(pd.make_silo_png_256()), pd.make_macos_info_plist(ver))
+          PY
+          rm -rf dist/desktop-macos/Silo.app
+          ls -lh dist/desktop-macos/
+
+      - name: Upload macOS .dmg artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-desktop-macos
+          path: dist/desktop-macos/*.dmg
+          if-no-files-found: error
+          retention-days: 5
+
+  build-desktop-linux-windows:
+    name: "Build Native Windows (.exe WebView2) & Linux (.deb + .AppImage WebKit2GTK) Desktop Apps"
+    needs: [build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+
+      - name: Build Windows .exe + Linux .deb & .AppImage installers
+        env:
+          SILO_LINUX_USE_DOCKER: "1"
+        run: |
+          python3 scripts/package_desktop.py "${{ needs.build-binaries.outputs.version }}" dist/desktop-lw
+          ls -lh dist/desktop-lw/
+
+      - name: Upload Windows & Linux Desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: |
+            dist/desktop-lw/*.exe
+            dist/desktop-lw/*.deb
+            dist/desktop-lw/*.AppImage
+          if-no-files-found: error
+          retention-days: 5
+
   publish-github-release:
     name: "Publish GitHub Release & SLSA Provenance"
-    needs: [build-binaries]
+    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -88,11 +156,30 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - name: Download release assets
+      - name: Download CLI release assets
         uses: actions/download-artifact@v4
         with:
           name: silo-release-assets
           path: release-assets
+
+      - name: Download macOS Desktop .dmg assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-macos
+          path: release-assets
+
+      - name: Download Windows & Linux Desktop assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: release-assets
+
+      - name: Regenerate combined SHA256SUMS across CLI + Desktop installers
+        run: |
+          cd release-assets
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Generate SLSA Build Provenance Attestations
         uses: actions/attest-build-provenance@v4
@@ -114,7 +201,7 @@ jobs:
 
   publish-nightly-release:
     name: "Publish Rolling Master Artifacts (nightly GitHub Pre-Release)"
-    needs: [build-binaries]
+    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
     if: >-
       github.event_name != 'pull_request' &&
       (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
@@ -122,11 +209,30 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download release assets
+      - name: Download CLI release assets
         uses: actions/download-artifact@v4
         with:
           name: silo-release-assets
           path: release-assets
+
+      - name: Download macOS Desktop .dmg assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-macos
+          path: release-assets
+
+      - name: Download Windows & Linux Desktop assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: release-assets
+
+      - name: Regenerate combined SHA256SUMS across CLI + Desktop installers
+        run: |
+          cd release-assets
+          rm -f SHA256SUMS
+          sha256sum * > SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Upsert rolling nightly GitHub Pre-Release
         env:

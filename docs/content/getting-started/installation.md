@@ -6,7 +6,15 @@ weight: 1
 badge: "Start Here"
 ---
 
-`silo` ships as a **single ~3.6 MB static executable** with zero external dependencies and zero database setup.
+`silo` is available as a **native double-clickable Desktop App** (`~4 MB` `.dmg` / `.exe` / `.AppImage` / `.deb` — zero terminal required) or as a **single ~3.6 MB static CLI executable** for headless servers, NAS boxes, and Docker.
+
+## Native Desktop App (No Terminal Required)
+
+Open **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or click the auto-detected download button on the [Silo Home Page](https://attumm.github.io/silo/)):
+
+- **macOS (`WKWebView` + Menu-Bar Tray)**: Open `Silo-<version>-macOS-arm64.dmg` (Apple Silicon) or `Silo-<version>-macOS-amd64.dmg` (Intel), drag **`Silo.app`** to **`Applications`**, and double-click to launch.
+- **Windows (`WebView2` + System Tray)**: Double-click `Silo-<version>-Windows-x64.exe` or `Silo-<version>-Windows-arm64.exe` — opens in its own native desktop window and lives in the Windows System Tray when closed.
+- **Linux (`WebKit2GTK` + System Tray)**: Double-click `silo-desktop_<version>_amd64.deb` / `arm64.deb` in Software Center, or double-click the standalone `Silo-<version>-Linux-x86_64.AppImage` / `aarch64.AppImage`.
 
 ## macOS & Linux (One-Line Installer)
 
