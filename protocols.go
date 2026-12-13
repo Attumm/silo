@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/md5"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net/http"
 	"net/url"
@@ -46,11 +48,12 @@ func pairedRawSubtitleURL(base string, item ListFile) string {
 	if err != nil {
 		return ""
 	}
-	f, ok := Cache.Get(key)
+	snap := Cache.Load()
+	f, ok := snap.Get(key)
 	if !ok {
 		return ""
 	}
-	sub, ok := findPairedSubtitle(Cache, *f)
+	sub, ok := snap.Subtitle(f)
 	if !ok {
 		return ""
 	}
@@ -112,12 +115,13 @@ func singleVLCView(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
 	}
-	f, ok := Cache.Get(key)
+	snap := Cache.Load()
+	f, ok := snap.Get(key)
 	if !ok || f.IsDir {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	lf := f.ListFile()
+	lf := f.listFile(snap)
 	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", f.Name+".xspf"))
 	writeXSPFResponse(w, r, f.Name, []ListFile{lf})
 }
@@ -523,11 +527,12 @@ func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
 		return
 	}
 
+	snap := Cache.Load()
 	var target *File
 	if rel == "/" {
 		target = &File{Name: "", RelPath: "/", IsDir: true, ModDate: time.Now().Unix()}
 	} else {
-		f, ok := Cache.Get(rel)
+		f, ok := snap.Get(rel)
 		if !ok {
 			http.NotFound(w, r)
 			return
@@ -539,15 +544,7 @@ func handleWebDAVPropfind(w http.ResponseWriter, r *http.Request, rel string) {
 	entries = append(entries, target)
 
 	if target.IsDir && depth != "0" {
-		wantDirs := removeEmpty(strings.Split(rel, "/"))
-		Cache.Mu.RLock()
-		for _, item := range Cache.Items {
-			itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
-			if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-				entries = append(entries, item)
-			}
-		}
-		Cache.Mu.RUnlock()
+		entries = append(entries, snap.Children(rel)...)
 		sort.Slice(entries[1:], func(i, j int) bool {
 			return entries[1+i].Name < entries[1+j].Name
 		})
@@ -719,10 +716,17 @@ func verifyS3WriteAccess(w http.ResponseWriter, r *http.Request) bool {
 	if apiKey == "" || apiKey == "not-set" {
 		return true
 	}
-	if r.Header.Get("X-API-Key") == apiKey || strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ") == apiKey {
+	if secretEqual(r.Header.Get("X-API-Key"), apiKey) {
 		return true
 	}
-	if verifyIncomingSigV4(r, apiKey) {
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") && secretEqual(strings.TrimPrefix(auth, "Bearer "), apiKey) {
+		return true
+	}
+	if payloadHash, ok := checkIncomingSigV4(r, apiKey); ok {
+		if isHexSHA256(payloadHash) && r.Body != nil {
+			// The signature covers the declared hash; make the body match it.
+			r.Body = &sha256VerifyingReader{rc: r.Body, h: sha256.New(), want: payloadHash}
+		}
 		return true
 	}
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -731,10 +735,18 @@ func verifyS3WriteAccess(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// sigV4MaxSkew bounds how long a captured signed request can be replayed.
+const sigV4MaxSkew = 15 * time.Minute
+
 func verifyIncomingSigV4(r *http.Request, secretKey string) bool {
+	_, ok := checkIncomingSigV4(r, secretKey)
+	return ok
+}
+
+func checkIncomingSigV4(r *http.Request, secretKey string) (string, bool) {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if !strings.HasPrefix(auth, "AWS4-HMAC-SHA256 ") {
-		return false
+		return "", false
 	}
 	rest := strings.TrimPrefix(auth, "AWS4-HMAC-SHA256 ")
 	fields := make(map[string]string)
@@ -748,16 +760,20 @@ func verifyIncomingSigV4(r *http.Request, secretKey string) bool {
 	signedHdrsStr := fields["SignedHeaders"]
 	gotSig := fields["Signature"]
 	if cred == "" || signedHdrsStr == "" || gotSig == "" {
-		return false
+		return "", false
 	}
 	credParts := strings.Split(cred, "/")
 	if len(credParts) != 5 || credParts[4] != "aws4_request" {
-		return false
+		return "", false
 	}
 	dateStamp, region, service := credParts[1], credParts[2], credParts[3]
 	amzDate := r.Header.Get("x-amz-date")
 	if amzDate == "" {
 		amzDate = r.Header.Get("Date")
+	}
+	signedAt, err := time.Parse("20060102T150405Z", amzDate)
+	if err != nil || time.Since(signedAt).Abs() > sigV4MaxSkew || signedAt.Format("20060102") != dateStamp {
+		return "", false
 	}
 	payloadHash := r.Header.Get("x-amz-content-sha256")
 	if payloadHash == "" {
@@ -817,8 +833,35 @@ func verifyIncomingSigV4(r *http.Request, secretKey string) bool {
 	kService := hmacSHA256(kRegion, service)
 	kSigning := hmacSHA256(kService, "aws4_request")
 	wantSig := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
-	return subtle.ConstantTimeCompare([]byte(strings.ToLower(gotSig)), []byte(wantSig)) == 1
+	return payloadHash, subtle.ConstantTimeCompare([]byte(strings.ToLower(gotSig)), []byte(wantSig)) == 1
 }
+
+func isHexSHA256(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
+
+// sha256VerifyingReader fails the read at EOF when the body does not match
+// the signed hash, so storage never commits a tampered upload.
+type sha256VerifyingReader struct {
+	rc   io.ReadCloser
+	h    hash.Hash
+	want string
+}
+
+func (v *sha256VerifyingReader) Read(p []byte) (int, error) {
+	n, err := v.rc.Read(p)
+	v.h.Write(p[:n])
+	if err == io.EOF && hex.EncodeToString(v.h.Sum(nil)) != strings.ToLower(v.want) {
+		return n, errors.New("x-amz-content-sha256 mismatch")
+	}
+	return n, err
+}
+
+func (v *sha256VerifyingReader) Close() error { return v.rc.Close() }
 
 func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	if SETTINGS.Get("s3-api") != "true" {
@@ -834,11 +877,12 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimLeft(decodedRel, "/")
 
 	// Path-style /s3/<bucket> and /s3/<bucket>/<key...>, with fallback for bucketless /s3/<file-at-root>
+	snap := Cache.Load()
 	key := trimmed
 	bucketName := "silo"
 	if key != "" {
 		if slash := strings.IndexByte(key, '/'); slash < 0 {
-			f, exists := Cache.Get("/" + key)
+			f, exists := snap.Get("/" + key)
 			if !exists || f.IsDir {
 				bucketName = key
 				key = ""
@@ -846,7 +890,7 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 		} else {
 			firstSeg := key[:slash]
 			rest := key[slash+1:]
-			f, exists := Cache.Get("/" + key)
+			f, exists := snap.Get("/" + key)
 			if !exists || f.IsDir {
 				bucketName = firstSeg
 				key = rest
@@ -855,7 +899,7 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if key == "" && r.Method == http.MethodGet {
-		handleS3ListObjects(w, r, bucketName)
+		handleS3ListObjects(w, r, snap, bucketName)
 		return
 	}
 	if key == "" && r.Method == http.MethodHead {
@@ -866,7 +910,7 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	cacheKey := "/" + strings.TrimLeft(key, "/")
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
-		f, ok := Cache.Get(cacheKey)
+		f, ok := snap.Get(cacheKey)
 		if !ok || f.IsDir {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -887,9 +931,6 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		fname := parts[len(parts)-1]
 		dirs := parts[:len(parts)-1]
-		if ActiveStorage == nil {
-			ActiveStorage = initStorage()
-		}
 		var bodyReader io.Reader = r.Body
 		if strings.Contains(r.Header.Get("Content-Encoding"), "aws-chunked") ||
 			strings.HasPrefix(r.Header.Get("x-amz-content-sha256"), "STREAMING-") {
@@ -897,7 +938,7 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		hasher := md5.New()
 		tee := io.TeeReader(bodyReader, hasher)
-		if _, _, err := ActiveStorage.Put(r.Context(), dirs, fname, tee); err != nil {
+		if _, _, err := activeStorage().Put(r.Context(), dirs, fname, tee); err != nil {
 			ErrorResponse(w, "Unable to store object", http.StatusBadRequest)
 			return
 		}
@@ -907,15 +948,12 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 		if !verifyS3WriteAccess(w, r) {
 			return
 		}
-		f, ok := Cache.Get(cacheKey)
+		f, ok := snap.Get(cacheKey)
 		if !ok || f.IsDir {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		if ActiveStorage == nil {
-			ActiveStorage = initStorage()
-		}
-		if err := ActiveStorage.Delete(r.Context(), f); err != nil {
+		if err := activeStorage().Delete(r.Context(), f); err != nil {
 			ErrorResponse(w, "Unable to delete object", http.StatusInternalServerError)
 			return
 		}
@@ -925,20 +963,24 @@ func s3APIHandler(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func handleS3ListObjects(w http.ResponseWriter, r *http.Request, bucket string) {
+func handleS3ListObjects(w http.ResponseWriter, r *http.Request, snap *Snapshot, bucket string) {
 	q := r.URL.Query()
 	prefix := q.Get("prefix")
 	delimiter := q.Get("delimiter")
 	maxKeys := 1000
-	if mk, err := strconv.Atoi(q.Get("max-keys")); err == nil && mk > 0 {
+	if mk, err := strconv.Atoi(q.Get("max-keys")); err == nil && mk > 0 && mk < maxKeys {
 		maxKeys = mk
 	}
 
-	var contents []s3OutObject
-	commonSet := make(map[string]bool)
-
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
+	// Objects and rolled-up CommonPrefixes form one key-ordered sequence that
+	// max-keys and continuation-token page through together, as S3 does.
+	type listEntry struct {
+		key string
+		obj *s3OutObject
+	}
+	var entries []listEntry
+	seenPrefix := make(map[string]bool)
+	for _, f := range snap.Items {
 		if f.IsDir {
 			continue
 		}
@@ -950,7 +992,10 @@ func handleS3ListObjects(w http.ResponseWriter, r *http.Request, bucket string) 
 			rest := strings.TrimPrefix(s3Key, prefix)
 			if idx := strings.Index(rest, delimiter); idx >= 0 {
 				cp := prefix + rest[:idx+len(delimiter)]
-				commonSet[cp] = true
+				if !seenPrefix[cp] {
+					seenPrefix[cp] = true
+					entries = append(entries, listEntry{key: cp})
+				}
 				continue
 			}
 		}
@@ -958,40 +1003,43 @@ func handleS3ListObjects(w http.ResponseWriter, r *http.Request, bucket string) 
 		if etag == "" {
 			etag = fmt.Sprintf("%x-%x", f.ModDate, f.Size)
 		}
-		contents = append(contents, s3OutObject{
+		entries = append(entries, listEntry{key: s3Key, obj: &s3OutObject{
 			Key:          s3Key,
 			LastModified: time.Unix(f.ModDate, 0).UTC().Format(time.RFC3339),
 			ETag:         `"` + etag + `"`,
 			Size:         f.Size,
 			StorageClass: "STANDARD",
-		})
+		}})
 	}
-	Cache.Mu.RUnlock()
 
-	sort.Slice(contents, func(i, j int) bool { return contents[i].Key < contents[j].Key })
+	sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
 	if tok := q.Get("continuation-token"); tok != "" {
-		idx := sort.Search(len(contents), func(i int) bool { return contents[i].Key > tok })
-		contents = contents[idx:]
+		idx := sort.Search(len(entries), func(i int) bool { return entries[i].key > tok })
+		entries = entries[idx:]
 	}
 	truncated := false
 	nextToken := ""
-	if len(contents) > maxKeys {
-		nextToken = contents[maxKeys-1].Key
-		contents = contents[:maxKeys]
+	if len(entries) > maxKeys {
+		entries = entries[:maxKeys]
+		nextToken = entries[maxKeys-1].key
 		truncated = true
 	}
 
+	contents := []s3OutObject{}
 	var prefixes []s3CommonPrefix
-	for cp := range commonSet {
-		prefixes = append(prefixes, s3CommonPrefix{Prefix: cp})
+	for _, e := range entries {
+		if e.obj != nil {
+			contents = append(contents, *e.obj)
+		} else {
+			prefixes = append(prefixes, s3CommonPrefix{Prefix: e.key})
+		}
 	}
-	sort.Slice(prefixes, func(i, j int) bool { return prefixes[i].Prefix < prefixes[j].Prefix })
 
 	resp := s3ListOut{
 		Name:                  bucket,
 		Prefix:                prefix,
 		Delimiter:             delimiter,
-		KeyCount:              len(contents) + len(prefixes),
+		KeyCount:              len(entries),
 		MaxKeys:               maxKeys,
 		IsTruncated:           truncated,
 		NextContinuationToken: nextToken,

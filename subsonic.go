@@ -10,7 +10,6 @@ import (
 	"math"
 	"math/rand"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -340,7 +339,7 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 	format := strings.ToLower(r.FormValue("f"))
 	if format == "json" || format == "jsonp" {
 		env.Type = "silo"
-		env.ServerVersion = "1.0.0"
+		env.ServerVersion = Version()
 		env.OpenSubsonic = true
 		payload := map[string]any{"subsonic-response": env}
 		if env.Extensions != nil {
@@ -368,7 +367,7 @@ func writeSubsonic(w http.ResponseWriter, r *http.Request, env subsonicEnvelope)
 	}
 
 	env.Type = "silo"
-	env.ServerVersion = "1.0.0"
+	env.ServerVersion = Version()
 	env.OpenSubsonic = true
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
@@ -404,6 +403,8 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 	action = strings.TrimSuffix(action, ".view")
 	action = strings.Trim(action, "/")
 
+	snap := Cache.Load()
+
 	switch action {
 	case "ping":
 		writeSubsonic(w, r, subsonicEnvelope{})
@@ -425,17 +426,17 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 	case "getIndexes":
-		idx, rootTracks := buildSubsonicIndexes()
+		idx, rootTracks := buildSubsonicIndexes(snap)
 		writeSubsonic(w, r, subsonicEnvelope{
 			Indexes: &subIndexes{
-				LastModified:    int64(Cache.LastCycleSec()),
+				LastModified:    snap.Cycle / 1e9,
 				IgnoredArticles: subsonicIgnoredArticles,
 				Indexes:         idx,
 				Children:        rootTracks,
 			},
 		})
 	case "getArtists":
-		idxID3 := buildSubsonicArtistsID3()
+		idxID3 := buildSubsonicArtistsID3(snap)
 		writeSubsonic(w, r, subsonicEnvelope{
 			Artists: &subArtistsID3{
 				IgnoredArticles: subsonicIgnoredArticles,
@@ -448,7 +449,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			writeSubsonicErr(w, r, 70, "Artist not found")
 			return
 		}
-		art, ok := buildSubsonicArtistID3(rel)
+		art, ok := buildSubsonicArtistID3(snap, rel)
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Artist not found")
 			return
@@ -460,7 +461,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			writeSubsonicErr(w, r, 70, "Directory not found")
 			return
 		}
-		dir, ok := buildSubsonicDirectory(rel)
+		dir, ok := buildSubsonicDirectory(snap, rel)
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Directory not found")
 			return
@@ -472,17 +473,17 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			writeSubsonicErr(w, r, 70, "Album not found")
 			return
 		}
-		alb, ok := buildSubsonicAlbumID3(rel, true)
+		alb, ok := buildSubsonicAlbumID3(snap, rel, true)
 		if !ok {
 			writeSubsonicErr(w, r, 70, "Album not found")
 			return
 		}
 		writeSubsonic(w, r, subsonicEnvelope{Album: &alb})
 	case "getAlbumList2":
-		albums := buildSubsonicAlbumListID3(r)
+		albums := buildSubsonicAlbumListID3(snap, r)
 		writeSubsonic(w, r, subsonicEnvelope{AlbumList2: &subAlbumsID3{Albums: albums}})
 	case "getAlbumList":
-		albums := buildSubsonicAlbumListID3(r)
+		albums := buildSubsonicAlbumListID3(snap, r)
 		v1 := make([]subChild, 0, len(albums))
 		for _, a := range albums {
 			v1 = append(v1, subChild{
@@ -504,18 +505,18 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 		if n, err := strconv.Atoi(r.FormValue("size")); err == nil && n > 0 {
 			size = n
 		}
-		songs := collectAllSubsonicSongs("")
+		songs := append([]subChild(nil), snap.Music().songs...)
 		rand.Shuffle(len(songs), func(i, j int) { songs[i], songs[j] = songs[j], songs[i] })
 		if len(songs) > size {
 			songs = songs[:size]
 		}
 		writeSubsonic(w, r, subsonicEnvelope{RandomSongs: &subSongs{Songs: songs}})
 	case "getGenres":
-		genres := buildSubsonicGenres()
+		genres := buildSubsonicGenres(snap)
 		writeSubsonic(w, r, subsonicEnvelope{Genres: &subGenres{Genres: genres}})
 	case "getSongsByGenre":
 		want := strings.ToLower(strings.TrimSpace(r.FormValue("genre")))
-		all := collectAllSubsonicSongs("")
+		all := snap.Music().songs
 		var filtered []subChild
 		for _, s := range all {
 			if want == "" || strings.EqualFold(s.Genre, want) || (want == "library" && s.Genre == "") {
@@ -524,10 +525,10 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		writeSubsonic(w, r, subsonicEnvelope{SongsByGenre: &subSongs{Songs: filtered}})
 	case "search3":
-		res := runSubsonicSearchID3(r)
+		res := runSubsonicSearchID3(snap, r)
 		writeSubsonic(w, r, subsonicEnvelope{SearchResult3: &res})
 	case "search2":
-		id3Res := runSubsonicSearchID3(r)
+		id3Res := runSubsonicSearchID3(snap, r)
 		v2 := subSearchV2{Songs: id3Res.Songs}
 		for _, a := range id3Res.Artists {
 			v2.Artists = append(v2.Artists, subIndexArtist{ID: a.ID, Name: a.Name, CoverArt: a.CoverArt})
@@ -550,12 +551,12 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			writeSubsonicErr(w, r, 70, "Song not found")
 			return
 		}
-		f, found := Cache.Get(rel)
+		f, found := snap.Get(rel)
 		if !found || f.IsDir {
 			writeSubsonicErr(w, r, 70, "Song not found")
 			return
 		}
-		ch := fileToSubChild(f)
+		ch := fileToSubChild(snap, f)
 		writeSubsonic(w, r, subsonicEnvelope{Song: &ch})
 	case "stream", "download":
 		rel, ok := subsonicDecodeID(r.FormValue("id"))
@@ -563,7 +564,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		f, found := Cache.Get(rel)
+		f, found := snap.Get(rel)
 		if !found || f.IsDir {
 			http.NotFound(w, r)
 			return
@@ -575,7 +576,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		artFile := findCoverArtInCache(rel)
+		artFile := findCoverArt(snap, rel)
 		if artFile == nil {
 			http.NotFound(w, r)
 			return
@@ -607,7 +608,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 		})
 	case "getScanStatus":
 		writeSubsonic(w, r, subsonicEnvelope{
-			ScanStatus: &subScanStatus{Scanning: false, Count: int64(Cache.Length())},
+			ScanStatus: &subScanStatus{Scanning: false, Count: int64(len(snap.Items))},
 		})
 	case "getArtistInfo":
 		writeSubsonic(w, r, subsonicEnvelope{ArtistInfo: &subArtistInfo{}})
@@ -617,7 +618,7 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 		writeSubsonic(w, r, subsonicEnvelope{AlbumInfo: &subAlbumInfo{}})
 	case "getTopSongs":
 		artistQuery := strings.TrimSpace(r.FormValue("artist"))
-		songs := collectAllSubsonicSongs(artistQuery)
+		songs := collectAllSubsonicSongs(snap, artistQuery)
 		count := 20
 		if n, err := strconv.Atoi(r.FormValue("count")); err == nil && n > 0 {
 			count = n
@@ -641,6 +642,165 @@ func subsonicHandler(w http.ResponseWriter, r *http.Request) {
 // Cache -> Subsonic Projection Helpers (N-Level Folders + Real Tags + Art)
 // ============================================================================
 
+// musicIndex is the Subsonic projection of one Snapshot. It is built once,
+// on the first Subsonic request against that snapshot, so every endpoint is
+// a lookup instead of a scan of the whole library.
+type musicIndex struct {
+	tracks       map[string][]*File // album dir -> audio files directly inside, by name
+	albumDirs    []string           // every dir holding audio, sorted
+	artistAlbums map[string][]string
+	artistNames  map[string]string
+	albums       map[string]subAlbumID3 // album dir -> album without songs
+	albumSongs   map[string][]subChild  // album dir -> sorted tracks
+	songs        []subChild             // every track, in track order
+	genres       []subGenre             // precomputed genres sorted by song count
+}
+
+// Music returns the Subsonic index for s, building it on first use.
+func (s *Snapshot) Music() *musicIndex {
+	s.musicOnce.Do(func() { s.music = buildMusicIndex(s) })
+	return s.music
+}
+
+func buildMusicIndex(snap *Snapshot) *musicIndex {
+	m := &musicIndex{
+		tracks:       make(map[string][]*File),
+		artistAlbums: make(map[string][]string),
+		artistNames:  make(map[string]string),
+		albums:       make(map[string]subAlbumID3),
+		albumSongs:   make(map[string][]subChild),
+	}
+	for key, f := range snap.Items {
+		if isAudioFile(f) {
+			dir := path.Dir(key)
+			m.tracks[dir] = append(m.tracks[dir], f)
+		}
+	}
+	for dir, files := range m.tracks {
+		sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+		m.albumDirs = append(m.albumDirs, dir)
+	}
+	sort.Strings(m.albumDirs)
+
+	for _, albRel := range m.albumDirs {
+		if albRel == "/" {
+			continue
+		}
+		segs := removeEmpty(strings.Split(albRel, "/"))
+		artRel := "/" + segs[0]
+		if len(segs) > 1 {
+			artRel = "/" + strings.Join(segs[:len(segs)-1], "/")
+		}
+		m.artistAlbums[artRel] = append(m.artistAlbums[artRel], albRel)
+	}
+	for artRel, albRels := range m.artistAlbums {
+		m.artistNames[artRel] = path.Base(artRel)
+	findName:
+		for _, albRel := range albRels {
+			for _, f := range m.tracks[albRel] {
+				if f.Meta != nil && f.Meta.Artist != "" {
+					m.artistNames[artRel] = f.Meta.Artist
+					break findName
+				}
+			}
+		}
+	}
+
+	genreCounts := make(map[string]int)
+	genreAlbums := make(map[string]map[string]bool)
+	for _, albRel := range m.albumDirs {
+		alb, songs := buildAlbum(snap, albRel, m.tracks[albRel])
+		m.albums[albRel] = alb
+		m.albumSongs[albRel] = songs
+		m.songs = append(m.songs, songs...)
+		for _, s := range songs {
+			g := s.Genre
+			if g == "" {
+				g = "Library"
+			}
+			genreCounts[g]++
+			if genreAlbums[g] == nil {
+				genreAlbums[g] = make(map[string]bool)
+			}
+			genreAlbums[g][s.AlbumID] = true
+		}
+	}
+	sortSubsonicTracks(m.songs)
+	m.genres = make([]subGenre, 0, len(genreCounts))
+	for g, cnt := range genreCounts {
+		m.genres = append(m.genres, subGenre{Value: g, SongCount: cnt, AlbumCount: len(genreAlbums[g])})
+	}
+	sort.Slice(m.genres, func(i, j int) bool {
+		if m.genres[i].SongCount != m.genres[j].SongCount {
+			return m.genres[i].SongCount > m.genres[j].SongCount
+		}
+		return m.genres[i].Value < m.genres[j].Value
+	})
+	return m
+}
+
+// buildAlbum projects the tracks of one directory into an album and its songs.
+func buildAlbum(snap *Snapshot, rel string, files []*File) (subAlbumID3, []subChild) {
+	name := "Root Tracks"
+	id := "1"
+	modUnix := snap.Cycle / 1e9
+
+	segs := removeEmpty(strings.Split(rel, "/"))
+	artist, artistRel, albumFromDir, _ := resolveArtistAndAlbumFromDirs(segs)
+	artistID := "1"
+	if artistRel != "/" {
+		artistID = subsonicEncodeID(artistRel)
+	}
+	if rel != "/" {
+		name = albumFromDir
+		id = subsonicEncodeID(rel)
+		if d, ok := snap.Get(rel); ok {
+			modUnix = d.ModDate
+		}
+	}
+
+	songs := make([]subChild, 0, len(files))
+	totalDuration := 0
+	albumYear := 0
+	albumGenre := ""
+	for _, f := range files {
+		ch := fileToSubChild(snap, f)
+		totalDuration += ch.Duration
+		if albumYear == 0 && ch.Year > 0 {
+			albumYear = ch.Year
+		}
+		if albumGenre == "" && ch.Genre != "" {
+			albumGenre = ch.Genre
+		}
+		if f.Meta != nil {
+			if f.Meta.Album != "" {
+				name = f.Meta.Album
+			}
+			if f.Meta.Artist != "" {
+				artist = f.Meta.Artist
+			}
+		}
+		songs = append(songs, ch)
+	}
+	sortSubsonicTracks(songs)
+
+	alb := subAlbumID3{
+		ID:        id,
+		Name:      name,
+		Artist:    artist,
+		ArtistID:  artistID,
+		SongCount: len(songs),
+		Duration:  totalDuration,
+		Year:      albumYear,
+		Genre:     albumGenre,
+		Created:   time.Unix(modUnix, 0).UTC().Format(time.RFC3339),
+	}
+	if findCoverArt(snap, rel) != nil {
+		alb.CoverArt = id
+	}
+	return alb, songs
+}
+
 func resolveArtistAndAlbumFromDirs(dirs []string) (artistName, artistRel, albumName, albumRel string) {
 	switch len(dirs) {
 	case 0:
@@ -654,7 +814,7 @@ func resolveArtistAndAlbumFromDirs(dirs []string) (artistName, artistRel, albumN
 	}
 }
 
-func fileToSubChild(f *File) subChild {
+func fileToSubChild(snap *Snapshot, f *File) subChild {
 	rel := f.relativePath()
 	id := subsonicEncodeID(rel)
 	dirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
@@ -737,12 +897,8 @@ func fileToSubChild(f *File) subChild {
 		rawName:     f.Name,
 	}
 
-	// Only set CoverArt when an embedded sidecar or folder cover image actually exists!
-	if !f.IsDir {
-		if findCoverArtInCache(rel) != nil {
-			ch.CoverArt = id
-		}
-	} else if findCoverArtInCache(rel) != nil {
+	// Only set CoverArt when an embedded sidecar or folder cover image exists in Snapshot.
+	if findCoverArt(snap, rel) != nil {
 		ch.CoverArt = id
 	}
 	return ch
@@ -766,99 +922,57 @@ func sortSubsonicTracks(songs []subChild) {
 	})
 }
 
-func findCoverArtInCache(rel string) *File {
-	if f, ok := Cache.Get(rel); ok {
+// findCoverArt resolves embedded sidecars (.cover.jpg indexed at Walk time) and
+// folder cover art purely from the in-memory Snapshot with zero OS syscalls.
+func findCoverArt(snap *Snapshot, rel string) *File {
+	if f, ok := snap.Get(rel); ok {
 		if !f.IsDir && strings.HasPrefix(f.ContentType, "image/") && !strings.HasSuffix(f.Name, coverSidecarSuffix) {
 			return f
 		}
 		if !f.IsDir {
-			if f.Meta != nil && f.Meta.CoverArt != "" {
-				if art, ok := Cache.Get(f.Meta.CoverArt); ok && !art.IsDir {
-					return art
-				}
-				// Support sidecar .cover.jpg on LocalStorage (hidden from Cache by walkDir)
-				if f.AbsPath != "" {
-					cp := f.fullPath() + coverSidecarSuffix
-					if st, err := os.Stat(cp); err == nil && !st.IsDir() {
-						return &File{Name: f.Name + coverSidecarSuffix, Size: st.Size(), AbsPath: f.AbsPath, RelPath: f.RelPath, ContentType: "image/jpeg", ModDate: st.ModTime().Unix(), StorageKey: cp}
-					}
-				}
-				// Support sidecar .cover.jpg on S3Storage (hidden from Cache by walkBucket)
-				s3CoverKey := strings.TrimLeft(f.Meta.CoverArt, "/")
-				return &File{Name: path.Base(s3CoverKey), RelPath: path.Dir(f.Meta.CoverArt), ContentType: "image/jpeg", ModDate: f.ModDate, StorageKey: s3CoverKey}
+			if art := resolveFileSidecarCover(snap, f); art != nil {
+				return art
 			}
 			rel = path.Dir(rel)
 		}
 	}
 
-	// Search directory for standard cover filenames or first track's extracted cover
 	for _, cand := range []string{"cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "front.jpg"} {
-		if img, ok := Cache.Get(path.Join(rel, cand)); ok && !img.IsDir {
+		if img, ok := snap.Get(path.Join(rel, cand)); ok && !img.IsDir {
 			return img
 		}
 	}
-	// Check if any audio track in this directory has Meta.CoverArt
-	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	Cache.Mu.RLock()
-	defer Cache.Mu.RUnlock()
-	for _, item := range Cache.Items {
-		if !isAudioFile(item) || item.Meta == nil || item.Meta.CoverArt == "" {
+	for _, item := range snap.Children(rel) {
+		if !isAudioFile(item) {
 			continue
 		}
-		itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
-		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			if art, has := Cache.Items[item.Meta.CoverArt]; has && !art.IsDir {
-				return art
-			}
-			if item.AbsPath != "" {
-				cp := item.fullPath() + coverSidecarSuffix
-				if st, err := os.Stat(cp); err == nil && !st.IsDir() {
-					return &File{Name: item.Name + coverSidecarSuffix, Size: st.Size(), AbsPath: item.AbsPath, RelPath: item.RelPath, ContentType: "image/jpeg", ModDate: st.ModTime().Unix()}
-				}
-			}
-			s3CoverKey := strings.TrimLeft(item.Meta.CoverArt, "/")
-			return &File{Name: path.Base(s3CoverKey), RelPath: path.Dir(item.Meta.CoverArt), ContentType: "image/jpeg", ModDate: item.ModDate, StorageKey: s3CoverKey}
+		if art := resolveFileSidecarCover(snap, item); art != nil {
+			return art
 		}
 	}
 	return nil
 }
 
-// collectAlbumDirs finds every directory in Cache that directly contains >= 1 audio file.
-func collectAlbumDirs() []string {
-	dirSet := make(map[string]bool)
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
-		if isAudioFile(f) {
-			dirSet[path.Dir(f.relativePath())] = true
+func resolveFileSidecarCover(snap *Snapshot, f *File) *File {
+	if f.CoverFile != nil {
+		return f.CoverFile
+	}
+	if f.Meta != nil && f.Meta.CoverArt != "" {
+		if art, ok := snap.Get(f.Meta.CoverArt); ok && !art.IsDir {
+			return art
+		}
+		if f.AbsPath == "" {
+			s3CoverKey := strings.TrimLeft(f.Meta.CoverArt, "/")
+			return &File{
+				Name:        path.Base(s3CoverKey),
+				RelPath:     path.Dir(f.Meta.CoverArt),
+				ContentType: "image/jpeg",
+				ModDate:     f.ModDate,
+				StorageKey:  s3CoverKey,
+			}
 		}
 	}
-	Cache.Mu.RUnlock()
-	out := make([]string, 0, len(dirSet))
-	for d := range dirSet {
-		out = append(out, d)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// collectArtistDirs maps artist directory paths (parent of album dirs, or album dir itself at depth 1) -> child album rels.
-func collectArtistDirs() map[string][]string {
-	albumDirs := collectAlbumDirs()
-	byArtist := make(map[string][]string)
-	for _, albRel := range albumDirs {
-		if albRel == "/" {
-			continue
-		}
-		segs := removeEmpty(strings.Split(albRel, "/"))
-		var artRel string
-		if len(segs) == 1 {
-			artRel = "/" + segs[0]
-		} else {
-			artRel = "/" + strings.Join(segs[:len(segs)-1], "/")
-		}
-		byArtist[artRel] = append(byArtist[artRel], albRel)
-	}
-	return byArtist
+	return nil
 }
 
 func indexLetterFor(name string) string {
@@ -869,19 +983,13 @@ func indexLetterFor(name string) string {
 	return "#"
 }
 
-// artistDisplayName returns the canonical Meta.Artist from tracks inside albRels if available,
-// falling back to the folder's base name.
-func artistDisplayName(artRel string, albRels []string) string {
-	Cache.Mu.RLock()
-	defer Cache.Mu.RUnlock()
+func artistDisplayNameFromIndex(m *musicIndex, artRel string, albRels []string) string {
+	if name, ok := m.artistNames[artRel]; ok && name != "" {
+		return name
+	}
 	for _, albRel := range albRels {
-		wantDirs := removeEmpty(strings.Split(albRel, "/"))
-		for _, f := range Cache.Items {
-			if !isAudioFile(f) || f.Meta == nil || f.Meta.Artist == "" {
-				continue
-			}
-			itemDirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-			if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
+		for _, f := range m.tracks[albRel] {
+			if f.Meta != nil && f.Meta.Artist != "" {
 				return f.Meta.Artist
 			}
 		}
@@ -889,30 +997,16 @@ func artistDisplayName(artRel string, albRels []string) string {
 	return path.Base(artRel)
 }
 
-func buildSubsonicIndexes() ([]subIndexGroup, []subChild) {
-	var rootFiles []*File
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
-		dirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-		if len(dirs) == 0 && isAudioFile(f) {
-			rootFiles = append(rootFiles, f)
-		}
-	}
-	Cache.Mu.RUnlock()
+func buildSubsonicIndexes(snap *Snapshot) ([]subIndexGroup, []subChild) {
+	m := snap.Music()
+	rootAudio := append([]subChild(nil), m.albumSongs["/"]...)
 
-	rootAudio := make([]subChild, 0, len(rootFiles))
-	for _, f := range rootFiles {
-		rootAudio = append(rootAudio, fileToSubChild(f))
-	}
-	sortSubsonicTracks(rootAudio)
-
-	byArtist := collectArtistDirs()
 	byLetter := make(map[string][]subIndexArtist)
-	for artRel, albRels := range byArtist {
-		name := artistDisplayName(artRel, albRels)
+	for artRel, albRels := range m.artistAlbums {
+		name := artistDisplayNameFromIndex(m, artRel, albRels)
 		id := subsonicEncodeID(artRel)
 		entry := subIndexArtist{ID: id, Name: name}
-		if findCoverArtInCache(artRel) != nil {
+		if findCoverArt(snap, artRel) != nil {
 			entry.CoverArt = id
 		}
 		letter := indexLetterFor(name)
@@ -934,18 +1028,18 @@ func buildSubsonicIndexes() ([]subIndexGroup, []subChild) {
 	return out, rootAudio
 }
 
-func buildSubsonicArtistsID3() []subIndexGroupID3 {
-	byArtist := collectArtistDirs()
+func buildSubsonicArtistsID3(snap *Snapshot) []subIndexGroupID3 {
+	m := snap.Music()
 	byLetter := make(map[string][]subArtistID3)
-	for artRel, albums := range byArtist {
-		name := artistDisplayName(artRel, albums)
+	for artRel, albums := range m.artistAlbums {
+		name := artistDisplayNameFromIndex(m, artRel, albums)
 		id := subsonicEncodeID(artRel)
 		entry := subArtistID3{
 			ID:         id,
 			Name:       name,
 			AlbumCount: len(albums),
 		}
-		if findCoverArtInCache(artRel) != nil {
+		if findCoverArt(snap, artRel) != nil {
 			entry.CoverArt = id
 		}
 		letter := indexLetterFor(name)
@@ -967,22 +1061,21 @@ func buildSubsonicArtistsID3() []subIndexGroupID3 {
 	return out
 }
 
-func buildSubsonicArtistID3(rel string) (subArtistID3, bool) {
+func buildSubsonicArtistID3(snap *Snapshot, rel string) (subArtistID3, bool) {
 	if rel == "/" {
-		alb, _ := buildSubsonicAlbumID3("/", false)
+		alb, _ := buildSubsonicAlbumID3(snap, "/", false)
 		return subArtistID3{ID: "1", Name: "Silo Library", AlbumCount: 1, Albums: []subAlbumID3{alb}}, true
 	}
-	d, ok := Cache.Get(rel)
+	d, ok := snap.Get(rel)
 	if !ok || !d.IsDir {
 		return subArtistID3{}, false
 	}
 
-	byArtist := collectArtistDirs()
-	albRels := byArtist[rel]
+	m := snap.Music()
+	albRels := m.artistAlbums[rel]
 	if len(albRels) == 0 {
-		// Also find any descendant album dirs under rel for deep hierarchies
 		prefix := rel + "/"
-		for _, cand := range collectAlbumDirs() {
+		for _, cand := range m.albumDirs {
 			if cand == rel || strings.HasPrefix(cand, prefix) {
 				albRels = append(albRels, cand)
 			}
@@ -991,14 +1084,14 @@ func buildSubsonicArtistID3(rel string) (subArtistID3, bool) {
 
 	var albums []subAlbumID3
 	for _, ar := range albRels {
-		if alb, ok := buildSubsonicAlbumID3(ar, false); ok && alb.SongCount > 0 {
+		if alb, ok := m.albums[ar]; ok && alb.SongCount > 0 {
 			albums = append(albums, alb)
 		}
 	}
 	sort.Slice(albums, func(i, j int) bool { return albums[i].Name < albums[j].Name })
 
 	id := subsonicEncodeID(rel)
-	dispName := artistDisplayName(rel, albRels)
+	dispName := artistDisplayNameFromIndex(m, rel, albRels)
 	if dispName == "" {
 		dispName = d.Name
 	}
@@ -1008,18 +1101,18 @@ func buildSubsonicArtistID3(rel string) (subArtistID3, bool) {
 		AlbumCount: len(albums),
 		Albums:     albums,
 	}
-	if findCoverArtInCache(rel) != nil {
+	if findCoverArt(snap, rel) != nil {
 		art.CoverArt = id
 	}
 	return art, true
 }
 
-func buildSubsonicDirectory(rel string) (subDirectory, bool) {
+func buildSubsonicDirectory(snap *Snapshot, rel string) (subDirectory, bool) {
 	name := "Silo Library"
 	parentID := ""
 	id := "1"
 	if rel != "/" {
-		f, ok := Cache.Get(rel)
+		f, ok := snap.Get(rel)
 		if !ok || !f.IsDir {
 			return subDirectory{}, false
 		}
@@ -1033,29 +1126,15 @@ func buildSubsonicDirectory(rel string) (subDirectory, bool) {
 		}
 	}
 
-	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	var dirFiles []*File
-	var trackFiles []*File
-	Cache.Mu.RLock()
-	for _, item := range Cache.Items {
-		itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
-		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			if item.IsDir {
-				dirFiles = append(dirFiles, item)
-			} else if isAudioFile(item) {
-				trackFiles = append(trackFiles, item)
-			}
+	kids := snap.Children(rel)
+	var subDirs []subChild
+	var tracks []subChild
+	for _, item := range kids {
+		if item.IsDir {
+			subDirs = append(subDirs, fileToSubChild(snap, item))
+		} else if isAudioFile(item) {
+			tracks = append(tracks, fileToSubChild(snap, item))
 		}
-	}
-	Cache.Mu.RUnlock()
-
-	subDirs := make([]subChild, 0, len(dirFiles))
-	for _, item := range dirFiles {
-		subDirs = append(subDirs, fileToSubChild(item))
-	}
-	tracks := make([]subChild, 0, len(trackFiles))
-	for _, item := range trackFiles {
-		tracks = append(tracks, fileToSubChild(item))
 	}
 
 	sort.Slice(subDirs, func(i, j int) bool { return strings.ToLower(subDirs[i].Title) < strings.ToLower(subDirs[j].Title) })
@@ -1064,91 +1143,31 @@ func buildSubsonicDirectory(rel string) (subDirectory, bool) {
 	return subDirectory{ID: id, Parent: parentID, Name: name, Children: children}, true
 }
 
-func buildSubsonicAlbumID3(rel string, includeSongs bool) (subAlbumID3, bool) {
-	name := "Root Tracks"
-	id := "1"
-	modUnix := time.Now().Unix()
-
-	segs := removeEmpty(strings.Split(rel, "/"))
-	artist, artistRel, albumFromDir, _ := resolveArtistAndAlbumFromDirs(segs)
-	artistID := "1"
-	if artistRel != "/" {
-		artistID = subsonicEncodeID(artistRel)
-	}
-
+func buildSubsonicAlbumID3(snap *Snapshot, rel string, includeSongs bool) (subAlbumID3, bool) {
 	if rel != "/" {
-		d, ok := Cache.Get(rel)
-		if !ok || !d.IsDir {
+		if d, ok := snap.Get(rel); !ok || !d.IsDir {
 			return subAlbumID3{}, false
 		}
-		name = albumFromDir
-		id = subsonicEncodeID(rel)
-		modUnix = d.ModDate
 	}
-
-	wantDirs := removeEmpty(strings.Split(rel, "/"))
-	var matchedFiles []*File
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
-		if !isAudioFile(f) {
-			continue
+	m := snap.Music()
+	if alb, ok := m.albums[rel]; ok {
+		if includeSongs {
+			alb.Songs = append([]subChild(nil), m.albumSongs[rel]...)
 		}
-		itemDirs := removeEmpty(strings.Split(toSlashPath(f.RelPath), "/"))
-		if len(itemDirs) == len(wantDirs) && equalSlice(itemDirs, wantDirs) {
-			matchedFiles = append(matchedFiles, f)
-		}
+		return alb, true
 	}
-	Cache.Mu.RUnlock()
-
-	var songs []subChild
-	totalDuration := 0
-	albumYear := 0
-	albumGenre := ""
-	for _, f := range matchedFiles {
-		ch := fileToSubChild(f)
-		totalDuration += ch.Duration
-		if albumYear == 0 && ch.Year > 0 {
-			albumYear = ch.Year
-		}
-		if albumGenre == "" && ch.Genre != "" {
-			albumGenre = ch.Genre
-		}
-		if f.Meta != nil {
-			if f.Meta.Album != "" {
-				name = f.Meta.Album
-			}
-			if f.Meta.Artist != "" {
-				artist = f.Meta.Artist
-			}
-		}
-		songs = append(songs, ch)
-	}
-	sortSubsonicTracks(songs)
-
-	alb := subAlbumID3{
-		ID:        id,
-		Name:      name,
-		Artist:    artist,
-		ArtistID:  artistID,
-		SongCount: len(songs),
-		Duration:  totalDuration,
-		Year:      albumYear,
-		Genre:     albumGenre,
-		Created:   time.Unix(modUnix, 0).UTC().Format(time.RFC3339),
-	}
-	if findCoverArtInCache(rel) != nil {
-		alb.CoverArt = id
-	}
+	alb, songs := buildAlbum(snap, rel, nil)
 	if includeSongs {
 		alb.Songs = songs
 	}
 	return alb, true
 }
 
-func buildSubsonicAlbumListID3(r *http.Request) []subAlbumID3 {
-	var albums []subAlbumID3
-	for _, dirRel := range collectAlbumDirs() {
-		if alb, ok := buildSubsonicAlbumID3(dirRel, false); ok && alb.SongCount > 0 {
+func buildSubsonicAlbumListID3(snap *Snapshot, r *http.Request) []subAlbumID3 {
+	m := snap.Music()
+	albums := make([]subAlbumID3, 0, len(m.albumDirs))
+	for _, dirRel := range m.albumDirs {
+		if alb, ok := m.albums[dirRel]; ok && alb.SongCount > 0 {
 			albums = append(albums, alb)
 		}
 	}
@@ -1192,84 +1211,56 @@ func buildSubsonicAlbumListID3(r *http.Request) []subAlbumID3 {
 	if n, err := strconv.Atoi(r.FormValue("size")); err == nil && n > 0 {
 		size = n
 	}
-	if offset >= len(albums) {
-		return []subAlbumID3{}
-	}
 	if offset < 0 {
 		offset = 0
 	}
-	end := offset + size
-	if end > len(albums) {
-		end = len(albums)
+	if offset >= len(albums) {
+		return []subAlbumID3{}
+	}
+	end := len(albums)
+	if size < end-offset {
+		end = offset + size
 	}
 	return albums[offset:end]
 }
 
-func buildSubsonicGenres() []subGenre {
-	songs := collectAllSubsonicSongs("")
-	counts := make(map[string]int)
-	albCounts := make(map[string]map[string]bool)
-	for _, s := range songs {
-		g := s.Genre
-		if g == "" {
-			g = "Library"
-		}
-		counts[g]++
-		if albCounts[g] == nil {
-			albCounts[g] = make(map[string]bool)
-		}
-		albCounts[g][s.AlbumID] = true
-	}
-	out := make([]subGenre, 0, len(counts))
-	for g, cnt := range counts {
-		out = append(out, subGenre{Value: g, SongCount: cnt, AlbumCount: len(albCounts[g])})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SongCount > out[j].SongCount })
-	return out
+func buildSubsonicGenres(snap *Snapshot) []subGenre {
+	return append([]subGenre(nil), snap.Music().genres...)
 }
 
-func collectAllSubsonicSongs(query string) []subChild {
+func collectAllSubsonicSongs(snap *Snapshot, query string) []subChild {
+	all := snap.Music().songs
 	lq := strings.ToLower(strings.TrimSpace(query))
-	var audioFiles []*File
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
-		if isAudioFile(f) {
-			audioFiles = append(audioFiles, f)
-		}
+	if lq == "" {
+		return append([]subChild(nil), all...)
 	}
-	Cache.Mu.RUnlock()
-
 	var songs []subChild
-	for _, f := range audioFiles {
-		ch := fileToSubChild(f)
-		if lq != "" {
-			match := strings.Contains(strings.ToLower(f.Name), lq) ||
-				strings.Contains(strings.ToLower(ch.Title), lq) ||
-				strings.Contains(strings.ToLower(ch.Artist), lq) ||
-				strings.Contains(strings.ToLower(ch.Album), lq)
-			if !match {
-				continue
-			}
+	for _, ch := range all {
+		match := strings.Contains(strings.ToLower(ch.rawName), lq) ||
+			strings.Contains(strings.ToLower(ch.Title), lq) ||
+			strings.Contains(strings.ToLower(ch.Artist), lq) ||
+			strings.Contains(strings.ToLower(ch.Album), lq)
+		if match {
+			songs = append(songs, ch)
 		}
-		songs = append(songs, ch)
 	}
-	sortSubsonicTracks(songs)
 	return songs
 }
 
-func runSubsonicSearchID3(r *http.Request) subSearchID3 {
+func runSubsonicSearchID3(snap *Snapshot, r *http.Request) subSearchID3 {
+	m := snap.Music()
 	q := strings.Trim(strings.TrimSpace(r.FormValue("query")), `"`)
 	lq := strings.ToLower(q)
 	var artists []subArtistID3
 	var albums []subAlbumID3
 
-	for artRel, albRels := range collectArtistDirs() {
+	for artRel, albRels := range m.artistAlbums {
 		folderName := path.Base(artRel)
-		dispName := artistDisplayName(artRel, albRels)
+		dispName := artistDisplayNameFromIndex(m, artRel, albRels)
 		if lq == "" || strings.Contains(strings.ToLower(dispName), lq) || strings.Contains(strings.ToLower(folderName), lq) {
 			id := subsonicEncodeID(artRel)
 			art := subArtistID3{ID: id, Name: dispName, AlbumCount: len(albRels)}
-			if findCoverArtInCache(artRel) != nil {
+			if findCoverArt(snap, artRel) != nil {
 				art.CoverArt = id
 			}
 			artists = append(artists, art)
@@ -1277,8 +1268,8 @@ func runSubsonicSearchID3(r *http.Request) subSearchID3 {
 	}
 	sort.Slice(artists, func(i, j int) bool { return artists[i].Name < artists[j].Name })
 
-	for _, albRel := range collectAlbumDirs() {
-		if alb, ok := buildSubsonicAlbumID3(albRel, false); ok && alb.SongCount > 0 {
+	for _, albRel := range m.albumDirs {
+		if alb, ok := m.albums[albRel]; ok && alb.SongCount > 0 {
 			if lq == "" || strings.Contains(strings.ToLower(alb.Name), lq) || strings.Contains(strings.ToLower(alb.Artist), lq) {
 				albums = append(albums, alb)
 			}
@@ -1286,7 +1277,7 @@ func runSubsonicSearchID3(r *http.Request) subSearchID3 {
 	}
 	sort.Slice(albums, func(i, j int) bool { return albums[i].Name < albums[j].Name })
 
-	songs := collectAllSubsonicSongs(q)
+	songs := collectAllSubsonicSongs(snap, q)
 	if len(songs) > 50 {
 		songs = songs[:50]
 	}

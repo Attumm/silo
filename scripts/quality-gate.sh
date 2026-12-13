@@ -1,6 +1,46 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# ==============================================================================
+# SILO QUALITY GATE & NON-NEGOTIABLE ARCHITECTURAL CONTRACT
+# ==============================================================================
+#
+# INVARIANT (NEVER WEAKEN OR CHANGE):
+#   Cache (immutable atomic.Pointer[Snapshot]) is the centerpiece of silo's
+#   architecture. Its purpose is to DECOUPLE inbound web/API traffic from host
+#   OS syscalls and upstream storage calls so a single silo container scales to
+#   millions of API calls per hour.
+#
+# TECHNICAL REASONING:
+#   In containerized architectures (Docker, Kubernetes, Podman), filesystem
+#   metadata syscalls (openat, getdents64, newfstatat) are the primary scaling
+#   bottleneck: every syscall pays user->kernel transition overhead (KPTI /
+#   Spectre mitigations), seccomp-bpf & LSM filtering, OverlayFS/union-mount
+#   layer lookups or virtiofs/FUSE/CSI volume bridge hops, and kernel VFS
+#   dcache/inode lock contention (or paid/rate-limited S3 LIST/HEAD calls).
+#
+#   By restricting storage walks strictly to the background sync loop
+#   (configured via -sync / SYNC) and advancing Cycle only when synced entries
+#   actually change:
+#     1. Host metadata syscalls are O(1) bounded by config (-sync), NEVER by
+#        incoming web traffic (0 metadata syscalls across millions of calls/hr).
+#     2. Every catalog, search, feed, HEAD, WebDAV PROPFIND, S3 List/HeadObject,
+#        DLNA Browse/Search, and OpenSubsonic browse/search request resolves
+#        100% in user-space RAM with lock-free Snapshot reads.
+#     3. Path-traversal and 404 floods terminate in nanoseconds in Go memory
+#        without probing the host kernel or filesystem.
+#
+#   Enforced mechanically in arch_gate_test.go (Gate 1B + Gate 1D below):
+#     - Static AST ban on /resync routes, HTTP-triggered Walk/syncOnce, HTTP
+#       Cache mutations, and os.* metadata syscalls in Snapshot view modules.
+#     - Runtime zero-syscall proof: deletes the entire backing directory from
+#       disk + arms a fail-on-touch Storage trap after syncOnce, then exercises
+#       39 HTTP/protocol endpoints from Snapshot alone.
+#     - Parallel throughput/allocation benchmarks + CPU/memory pprof gate
+#       proving 0-alloc Snapshot reads, >10,000,000 calls/hr HTTP capacity, and
+#       zero os.Stat/ReadDir/Open calls in hot-path profiles.
+# ==============================================================================
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
@@ -9,6 +49,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin:${PATH}"
 
 MIN_COVERAGE="${MIN_COVERAGE:-80.0}"
 FUZZ_SECONDS="${FUZZ_SECONDS:-3s}"
+BENCH_TIME="${BENCH_TIME:-200ms}"
 
 echo "=================================================================="
 echo "[GATE 1A] Go Formatting, Zero-Dependency Invariant & Cross-OS Vet"
@@ -35,13 +76,21 @@ echo "  [OK] gofmt clean, 0 external deps in go.mod, cross-OS go vet & CGO_ENABL
 
 echo ""
 echo "=================================================================="
-echo "[GATE 1B] Go Race Detector, Shuffle & Coverage Floor (>= ${MIN_COVERAGE}%)"
+echo "[GATE 1B] Go Race Detector, Cache Syscall-Decoupling Invariants & Coverage (>= ${MIN_COVERAGE}%)"
 echo "=================================================================="
 COV_FILE="$(mktemp -t silo-cov.XXXXXX)"
-trap 'rm -f "$COV_FILE"' EXIT
+CPU_PROF="$(mktemp -t silo-cpu.XXXXXX)"
+MEM_PROF="$(mktemp -t silo-mem.XXXXXX)"
+BENCH_OUT="$(mktemp -t silo-bench.XXXXXX)"
+TEST_BIN="$(mktemp -t silo-testbin.XXXXXX)"
+cleanup_temps() {
+  rm -f "$COV_FILE" "$CPU_PROF" "$MEM_PROF" "$BENCH_OUT" "$TEST_BIN"
+}
+trap 'cleanup_temps' EXIT
 
 go test -race -shuffle=on -covermode=atomic -coverprofile="$COV_FILE" ./...
 TOTAL_COV="$(go tool cover -func="$COV_FILE" | awk '/^total:/ {gsub(/%/, "", $3); print $3}')"
+echo "  [OK] Cache AST + destroyed-disk zero-syscall trap tests passed under -race"
 echo "  Total statement coverage: ${TOTAL_COV}% (required >= ${MIN_COVERAGE}%)"
 
 awk -v got="$TOTAL_COV" -v want="$MIN_COVERAGE" 'BEGIN {
@@ -65,6 +114,75 @@ do
   go test -run="^$" -fuzz="^${target}$" -fuzztime="${FUZZ_SECONDS}" .
 done
 
+echo ""
+echo "=================================================================="
+echo "[GATE 1D] Cache Syscall-Decoupling Benchmarks (>= 10M calls/hr) & CPU/Heap Profiling"
+echo "=================================================================="
+go test -run="^$" -bench="^BenchmarkCacheDecoupled_" -benchmem -benchtime="${BENCH_TIME}" \
+  -o "$TEST_BIN" -cpuprofile="$CPU_PROF" -memprofile="$MEM_PROF" . | tee "$BENCH_OUT"
+
+# 1. SnapshotGetParallel must remain 0 B/op and 0 allocs/op (pure lock-free RAM lookup).
+awk '
+  /^BenchmarkCacheDecoupled_SnapshotGetParallel/ {
+    found = 1
+    for (i = 1; i <= NF; i++) {
+      if ($i == "ns/op") ns = $(i-1) + 0.0
+      if ($i == "B/op") bytes = $(i-1) + 0
+      if ($i == "allocs/op") allocs = $(i-1) + 0
+    }
+    if (bytes != 0 || allocs != 0) {
+      printf "FAIL: SnapshotGetParallel allocated memory (%d B/op, %d allocs/op); must be 0 B/op, 0 allocs/op!\n", bytes, allocs
+      exit 1
+    }
+    if (ns > 250.0) {
+      printf "FAIL: SnapshotGetParallel latency %.2f ns/op regressed above 250 ns/op ceiling!\n", ns
+      exit 1
+    }
+  }
+  END {
+    if (!found) {
+      print "FAIL: BenchmarkCacheDecoupled_SnapshotGetParallel did not run!"
+      exit 1
+    }
+  }
+' "$BENCH_OUT"
+
+# 2. HTTP metadata handlers (Cycle + S3 HeadObject) must easily exceed 10,000,000 calls/hr (< 360,000 ns/op).
+awk '
+  /^BenchmarkCacheDecoupled_(CycleHTTPParallel|HeadObjectHTTPParallel)/ {
+    count++
+    for (i = 1; i <= NF; i++) {
+      if ($i == "ns/op") ns = $(i-1) + 0.0
+    }
+    calls_per_hr = (3600.0 * 1e9) / ns
+    if (ns > 360000.0) {
+      printf "FAIL: %s latency %.0f ns/op (%.1fM calls/hr) fell below 10M calls/hr floor!\n", $1, ns, calls_per_hr / 1e6
+      exit 1
+    }
+    printf "  [OK] %s: %.0f ns/op (~%.0fM calls/hour, 0 syscalls)\n", $1, ns, calls_per_hr / 1e6
+  }
+  END {
+    if (count < 2) {
+      print "FAIL: HTTP metadata benchmarks did not complete!"
+      exit 1
+    }
+  }
+' "$BENCH_OUT"
+
+# 3. Validate CPU & memory pprof artifacts and confirm zero filesystem metadata syscalls in hot profile.
+CPU_TOP="$(go tool pprof -top -nodecount=25 "$CPU_PROF")"
+MEM_TOP="$(go tool pprof -alloc_space -top -nodecount=15 "$MEM_PROF")"
+if echo "$CPU_TOP" | grep -Eq 'os\.(Stat|Lstat|ReadDir|ReadFile|Open)|LocalStorage\.(Open|Walk)'; then
+  echo "FAIL: Host filesystem syscall detected in Cache hot-path CPU profile!"
+  echo "$CPU_TOP"
+  exit 1
+fi
+if [[ -z "$MEM_TOP" ]]; then
+  echo "FAIL: Empty heap profile output from go tool pprof!"
+  exit 1
+fi
+echo "  [OK] CPU & heap pprof profiles verified (0 host filesystem syscalls on hot path)"
+
 if [[ "${SKIP_DOCKER:-0}" == "1" ]]; then
   echo "SKIP_DOCKER=1 set; skipping Docker multi-container + Playwright gates."
   exit 0
@@ -72,12 +190,12 @@ fi
 
 echo ""
 echo "=================================================================="
-echo "[GATE 2 & 3] Independent Docker Conformance + MinIO + litmus + go-subsonic + Playwright E2E"
+echo "[GATE 2 & 3] Independent Docker Conformance + SeaweedFS S3 + litmus + go-subsonic + Playwright E2E"
 echo "=================================================================="
 cleanup_docker() {
   docker compose -f docker-compose.test.yml down -v --remove-orphans >/dev/null 2>&1 || true
 }
-trap 'rm -f "$COV_FILE"; cleanup_docker' EXIT
+trap 'cleanup_temps; cleanup_docker' EXIT
 
 cleanup_docker
 docker compose -f docker-compose.test.yml build
@@ -86,5 +204,5 @@ cleanup_docker
 
 echo ""
 echo "=================================================================="
-echo "QUALITY GATE PASSED (Static + Race + ${TOTAL_COV}% Coverage + Fuzz + Docker Protocols + Playwright UI)"
+echo "QUALITY GATE PASSED (Static + Race + Zero-Syscall Cache + ${TOTAL_COV}% Cov + Fuzz + Bench/Pprof + Docker + UI)"
 echo "=================================================================="

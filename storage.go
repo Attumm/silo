@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -28,7 +29,10 @@ const shadowSuffix = ".meta.json"
 type Storage interface {
 	Walk(ctx context.Context) (<-chan *File, error)
 	Open(ctx context.Context, f *File) (io.ReadSeekCloser, error)
+	// Put stores r, replacing any existing object; Create fails with
+	// os.ErrExist instead of replacing one.
 	Put(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error)
+	Create(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error)
 	Delete(ctx context.Context, f *File) error
 }
 
@@ -39,11 +43,27 @@ type WalkErrorChecker interface {
 	LastWalkError() error
 }
 
+// uploadTempPrefix marks in-flight local uploads; Walk never indexes them.
+const uploadTempPrefix = ".silo-upload-"
+
 func isSidecarName(name string) bool {
 	return strings.HasSuffix(name, shadowSuffix) || strings.HasSuffix(name, coverSidecarSuffix)
 }
 
-var ActiveStorage Storage
+// ActiveStorage is set once in main (or by tests); use activeStorage() to read it.
+var (
+	ActiveStorage Storage
+	storageMu     sync.Mutex
+)
+
+func activeStorage() Storage {
+	storageMu.Lock()
+	defer storageMu.Unlock()
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	return ActiveStorage
+}
 
 func initStorage() Storage {
 	if strings.EqualFold(SETTINGS.Get("backend"), "s3") {
@@ -114,8 +134,15 @@ func (ls *LocalStorage) walkDir(ctx context.Context, absBase, current string, ch
 		relSlash = "/" + strings.Trim(filepath.ToSlash(relDirOS), "/") + "/"
 	}
 
+	coverEntries := make(map[string]fs.DirEntry)
 	for _, entry := range entries {
-		if isSidecarName(entry.Name()) {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), coverSidecarSuffix) {
+			coverEntries[strings.TrimSuffix(entry.Name(), coverSidecarSuffix)] = entry
+		}
+	}
+
+	for _, entry := range entries {
+		if isSidecarName(entry.Name()) || strings.HasPrefix(entry.Name(), uploadTempPrefix) {
 			continue
 		}
 		info, err := entry.Info()
@@ -138,6 +165,18 @@ func (ls *LocalStorage) walkDir(ctx context.Context, absBase, current string, ch
 					f.Meta = &m
 				}
 			}
+			if ce, ok := coverEntries[entry.Name()]; ok {
+				if cInfo, err := ce.Info(); err == nil && !cInfo.IsDir() {
+					f.CoverFile = &File{
+						Name:        ce.Name(),
+						Size:        cInfo.Size(),
+						AbsPath:     current,
+						RelPath:     relSlash,
+						ContentType: "image/jpeg",
+						ModDate:     cInfo.ModTime().Unix(),
+					}
+				}
+			}
 		}
 		ch <- f
 		if entry.IsDir() {
@@ -151,6 +190,16 @@ func (ls *LocalStorage) Open(_ context.Context, f *File) (io.ReadSeekCloser, err
 }
 
 func (ls *LocalStorage) Put(_ context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return ls.store(dirs, filename, r, true)
+}
+
+func (ls *LocalStorage) Create(_ context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return ls.store(dirs, filename, r, false)
+}
+
+// store writes r to a temp file next to the target and only then moves it
+// into place, so a failed upload never truncates an existing file.
+func (ls *LocalStorage) store(dirs []string, filename string, r io.Reader, overwrite bool) (string, []string, error) {
 	base := ls.basePath()
 	fp, err := safeJoinBase(base, dirs, filename)
 	if err != nil {
@@ -159,15 +208,26 @@ func (ls *LocalStorage) Put(_ context.Context, dirs []string, filename string, r
 	if err := os.MkdirAll(filepath.Dir(fp), 0o755); err != nil {
 		return "", nil, err
 	}
-	out, err := os.OpenFile(fp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	tmp, err := os.CreateTemp(filepath.Dir(fp), uploadTempPrefix+"*")
 	if err != nil {
 		return "", nil, err
 	}
-	if _, err := io.Copy(out, r); err != nil {
-		out.Close()
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := io.Copy(tmp, r); err != nil {
+		tmp.Close()
 		return "", nil, err
 	}
-	if err := out.Close(); err != nil {
+	if err := tmp.Close(); err != nil {
+		return "", nil, err
+	}
+	_ = os.Chmod(tmpName, 0o644)
+	if overwrite {
+		err = os.Rename(tmpName, fp)
+	} else {
+		err = os.Link(tmpName, fp) // fails with ErrExist instead of replacing
+	}
+	if err != nil {
 		return "", nil, err
 	}
 	absBase, _ := filepath.Abs(base)
@@ -384,6 +444,7 @@ func (s3s *S3Storage) Walk(ctx context.Context) (<-chan *File, error) {
 func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 	var objs []s3Object
 	shadowKeys := make(map[string]s3Object)
+	coverKeys := make(map[string]s3Object)
 	token := ""
 
 	for {
@@ -430,6 +491,7 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 				continue
 			}
 			if strings.HasSuffix(o.Key, coverSidecarSuffix) {
+				coverKeys[strings.TrimSuffix(o.Key, coverSidecarSuffix)] = o
 				continue
 			}
 			objs = append(objs, o)
@@ -440,6 +502,30 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 		token = parsed.NextContinuationToken
 	}
 
+	modOf := func(o s3Object) int64 {
+		if t, err := time.Parse(time.RFC3339, o.LastModified); err == nil {
+			return t.Unix()
+		}
+		return 0
+	}
+	// Virtual directories carry the newest ModDate beneath them so they only
+	// change when their contents do.
+	dirMod := make(map[string]int64)
+	for _, o := range objs {
+		rel := o.Key
+		if s3s.Prefix != "" {
+			rel = strings.TrimPrefix(rel, s3s.Prefix+"/")
+		}
+		rel = strings.TrimLeft(rel, "/")
+		m := modOf(o)
+		for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+			if m > dirMod[d] {
+				dirMod[d] = m
+			}
+		}
+	}
+
+	prevSnap := Cache.Load()
 	seenDirs := make(map[string]bool)
 	for _, o := range objs {
 		relKey := o.Key
@@ -470,7 +556,7 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 				Name:    dirParts[i],
 				RelPath: parentRel,
 				IsDir:   true,
-				ModDate: time.Now().Unix(),
+				ModDate: dirMod[dirFull],
 			}
 		}
 
@@ -478,10 +564,7 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 		if len(dirParts) > 0 {
 			relDir = "/" + strings.Join(dirParts, "/") + "/"
 		}
-		modUnix := int64(0)
-		if t, err := time.Parse(time.RFC3339, o.LastModified); err == nil {
-			modUnix = t.Unix()
-		}
+		modUnix := modOf(o)
 
 		f := &File{
 			Name:       name,
@@ -494,12 +577,23 @@ func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *File) {
 		}
 		if metaObj, hasMeta := shadowKeys[o.Key]; hasMeta && metaObj.Size < 65536 {
 			cleanMetaETag := strings.Trim(metaObj.ETag, "\"")
-			if prev, ok := Cache.Get(f.relativePath()); ok && prev.Meta != nil && prev.MetaETag != "" && prev.MetaETag == cleanMetaETag {
+			if prev, ok := prevSnap.Get(f.relativePath()); ok && prev.Meta != nil && prev.MetaETag != "" && prev.MetaETag == cleanMetaETag {
 				f.Meta = prev.Meta
 				f.MetaETag = cleanMetaETag
 			} else if meta, err := s3s.fetchShadowMeta(ctx, metaObj.Key); err == nil {
 				f.Meta = meta
 				f.MetaETag = cleanMetaETag
+			}
+		}
+		if covObj, hasCov := coverKeys[o.Key]; hasCov {
+			f.CoverFile = &File{
+				Name:        name + coverSidecarSuffix,
+				Size:        covObj.Size,
+				RelPath:     relDir,
+				ContentType: "image/jpeg",
+				ModDate:     modOf(covObj),
+				ETag:        strings.Trim(covObj.ETag, "\""),
+				StorageKey:  covObj.Key,
 			}
 		}
 		ch <- f
@@ -618,6 +712,13 @@ func (r *s3RangeReadSeeker) Read(p []byte) (int, error) {
 			resp.Body.Close()
 			return 0, fmt.Errorf("s3 upstream status %d", resp.StatusCode)
 		}
+		if resp.StatusCode == http.StatusOK && r.offset > 0 {
+			// Upstream ignored Range and sent the object from byte 0.
+			if _, err := io.CopyN(io.Discard, resp.Body, r.offset); err != nil {
+				resp.Body.Close()
+				return 0, err
+			}
+		}
 		r.body = resp.Body
 	}
 	n, err := r.body.Read(p)
@@ -662,6 +763,16 @@ func (r *s3RangeReadSeeker) Close() error {
 }
 
 func (s3s *S3Storage) Put(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return s3s.store(ctx, dirs, filename, r, true)
+}
+
+// Create uses an If-None-Match conditional write; upstreams that ignore the
+// header fall back to Put semantics.
+func (s3s *S3Storage) Create(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return s3s.store(ctx, dirs, filename, r, false)
+}
+
+func (s3s *S3Storage) store(ctx context.Context, dirs []string, filename string, r io.Reader, overwrite bool) (string, []string, error) {
 	if filename == "" || filename == "." || filename == ".." || strings.ContainsAny(filename, "/\\\x00") {
 		return "", nil, errInvalidPath
 	}
@@ -725,12 +836,18 @@ func (s3s *S3Storage) Put(ctx context.Context, dirs []string, filename string, r
 		return "", nil, err
 	}
 	req.ContentLength = contentLen
+	if !overwrite {
+		req.Header.Set("If-None-Match", "*")
+	}
 	s3s.signRequest(req, payloadHash)
 	resp, err := s3s.Client.Do(req)
 	if err != nil {
 		return "", nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		return "", nil, os.ErrExist
+	}
 	if resp.StatusCode >= 300 {
 		return "", nil, fmt.Errorf("s3 put failed with status %d", resp.StatusCode)
 	}

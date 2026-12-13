@@ -3,6 +3,7 @@ package main
 // utils
 
 import (
+	"crypto/subtle"
 	"errors"
 	"path/filepath"
 	"strconv"
@@ -94,11 +95,8 @@ func FilenameFromAbsPath(absPath string) string {
 // Parse int from string
 // if parsed int or error return default value
 func intMoreDefault(s string, defaultN int) int {
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return 0
-	}
-	if n < defaultN {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil || n < defaultN {
 		return defaultN
 	}
 	return n
@@ -121,4 +119,9 @@ func stripTrailingSlash(s string) string {
 		return s[:len(s)-1]
 	}
 	return s
+}
+
+// secretEqual compares a client-supplied credential in constant time.
+func secretEqual(got, want string) bool {
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }

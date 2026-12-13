@@ -1,0 +1,239 @@
+name: Build and Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - master
+      - main
+      - "v*-pre-release"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-binaries:
+    name: "Cross-Compile Static Releases (macOS, Linux, Windows + SHA256SUMS)"
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+
+      - name: Install ffmpeg for Gate 1 verification
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Resolve and validate release version
+        id: ver
+        run: |
+          FILE_VER="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            if [[ "$TAG_VER" != "$FILE_VER" ]]; then
+              echo "FAIL: Tag '${GITHUB_REF_NAME}' (${TAG_VER}) does not match VERSION file (${FILE_VER})" >&2
+              exit 1
+            fi
+            REL_VER="$TAG_VER"
+          else
+            REL_VER="${FILE_VER}-pre"
+          fi
+          echo "version=${REL_VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${REL_VER}"
+
+      - name: Run Gate 1 Quality Verification
+        run: SKIP_DOCKER=1 FUZZ_SECONDS=2s ./scripts/quality-gate.sh
+
+      - name: Build 7 cross-OS archives, SHA256SUMS & store manifests
+        run: bash scripts/build_release.sh "${{ steps.ver.outputs.version }}"
+
+      - name: Upload release archives & SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-release-assets
+          path: |
+            dist/silo_*
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 5
+
+      - name: Upload Homebrew & Scoop store manifests artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-store-manifests
+          path: dist/stores/**
+          if-no-files-found: error
+          retention-days: 5
+
+  publish-github-release:
+    name: "Publish GitHub Release & SLSA Provenance"
+    needs: [build-binaries]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-release-assets
+          path: release-assets
+
+      - name: Generate SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v2
+        continue-on-error: true
+        with:
+          subject-path: "release-assets/*"
+
+      - name: Ensure GitHub Release exists and attach all binaries + SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -lh release-assets/
+          if ! gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
+
+  publish-containers:
+    name: "Publish Multi-Arch Containers (GHCR & Optional Docker Hub)"
+    needs: [build-binaries]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU (arm64 + amd64)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry (ghcr.io)
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Log in to Docker Hub (optional when DOCKERHUB_TOKEN is configured)
+        if: env.DOCKERHUB_USERNAME != '' && env.DOCKERHUB_TOKEN != ''
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push minimal static image (:latest & :vX.Y.Z)
+        env:
+          VER: ${{ needs.build-binaries.outputs.version }}
+          REPO_LOWER: ${{ github.repository }}
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          IMAGE_GHCR="ghcr.io/$(echo "$REPO_LOWER" | tr '[:upper:]' '[:lower:]')"
+          TAGS="-t ${IMAGE_GHCR}:${VER} -t ${IMAGE_GHCR}:v${VER} -t ${IMAGE_GHCR}:latest"
+          if [[ -n "$DH_USER" && -n "$DH_TOKEN" ]]; then
+            TAGS="$TAGS -t docker.io/${DH_USER}/silo:${VER} -t docker.io/${DH_USER}/silo:latest"
+          fi
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="${VER}" \
+            -f Dockerfile \
+            $TAGS \
+            --push .
+
+      - name: Build and push media-server ffmpeg image (:ffmpeg & :vX.Y.Z-ffmpeg)
+        env:
+          VER: ${{ needs.build-binaries.outputs.version }}
+          REPO_LOWER: ${{ github.repository }}
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          IMAGE_GHCR="ghcr.io/$(echo "$REPO_LOWER" | tr '[:upper:]' '[:lower:]')"
+          TAGS="-t ${IMAGE_GHCR}:${VER}-ffmpeg -t ${IMAGE_GHCR}:v${VER}-ffmpeg -t ${IMAGE_GHCR}:ffmpeg"
+          if [[ -n "$DH_USER" && -n "$DH_TOKEN" ]]; then
+            TAGS="$TAGS -t docker.io/${DH_USER}/silo:${VER}-ffmpeg -t docker.io/${DH_USER}/silo:ffmpeg"
+          fi
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg VERSION="${VER}" \
+            -f Dockerfile.ffmpeg \
+            $TAGS \
+            --push .
+
+  publish-package-stores:
+    name: "Publish Package Stores (Homebrew Tap & Scoop Bucket)"
+    needs: [publish-github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download rendered store manifests
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-store-manifests
+          path: stores
+
+      - name: Publish Homebrew Formula to Attumm/homebrew-tap (when HOMEBREW_TAP_TOKEN is set)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VER: ${{ needs.build-binaries.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
+            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic push to ${OWNER}/homebrew-tap (Formula/silo.rb attached in workflow artifact)."
+            exit 0
+          fi
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${OWNER}/homebrew-tap.git" /tmp/homebrew-tap
+          mkdir -p /tmp/homebrew-tap/Formula
+          cp stores/homebrew/silo.rb /tmp/homebrew-tap/Formula/silo.rb
+          cd /tmp/homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/silo.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "silo ${VER}"
+            git push
+          fi
+
+      - name: Publish Scoop Manifest to Attumm/scoop-bucket (when SCOOP_BUCKET_TOKEN is set)
+        env:
+          SCOOP_BUCKET_TOKEN: ${{ secrets.SCOOP_BUCKET_TOKEN }}
+          VER: ${{ needs.build-binaries.outputs.version }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ -z "$SCOOP_BUCKET_TOKEN" ]]; then
+            echo "SCOOP_BUCKET_TOKEN not set; skipping automatic push to ${OWNER}/scoop-bucket (bucket/silo.json attached in workflow artifact)."
+            exit 0
+          fi
+          git clone "https://x-access-token:${SCOOP_BUCKET_TOKEN}@github.com/${OWNER}/scoop-bucket.git" /tmp/scoop-bucket
+          mkdir -p /tmp/scoop-bucket/bucket
+          cp stores/scoop/silo.json /tmp/scoop-bucket/bucket/silo.json
+          cd /tmp/scoop-bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bucket/silo.json
+          if ! git diff --cached --quiet; then
+            git commit -m "silo ${VER}"
+            git push
+          fi
