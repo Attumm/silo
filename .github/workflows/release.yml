@@ -90,7 +90,7 @@ jobs:
           path: release-assets
 
       - name: Generate SLSA Build Provenance Attestations
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         continue-on-error: true
         with:
           subject-path: "release-assets/*"
