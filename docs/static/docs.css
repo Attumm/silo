@@ -316,49 +316,25 @@ code, pre {
 }
 
 .dl-cta-wrap {
-  flex: 0 1 auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.dl-primary-btn,
-.dl-secondary-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 18px;
-  border-radius: 11px;
-  text-decoration: none !important;
-  transition: transform 0.14s ease, filter 0.14s ease, border-color 0.14s ease;
+  flex: 0 0 auto;
 }
 
 .dl-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-radius: 11px;
   background: var(--accent-strong);
   color: #ffffff !important;
+  text-decoration: none !important;
   box-shadow: 0 8px 24px rgba(14, 165, 233, 0.25);
-}
-
-.dl-secondary-btn {
-  background: var(--bg);
-  color: var(--text) !important;
-  border: 1px solid var(--border);
-}
-
-.dl-secondary-btn:hover {
-  border-color: var(--accent);
-  transform: translateY(-1px);
+  transition: transform 0.14s ease, filter 0.14s ease;
 }
 
 .dl-primary-btn:hover {
   transform: translateY(-1px);
   filter: brightness(1.07);
-}
-
-.dl-platforms-cli {
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--border);
 }
 
 .dl-icon {

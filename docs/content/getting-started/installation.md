@@ -6,20 +6,7 @@ weight: 1
 badge: "Start Here"
 ---
 
-`silo` ships in two zero-dependency editions built from the exact same ~3.8 MB Go codebase:
-
-1. **Silo Desktop App (No Terminal)** — Double-click `Silo.app` (macOS), `Silo-Desktop.exe` (Windows, no console window), or `silo-desktop` (Linux) to pick any folder and flip capabilities on/off visually.
-2. **Silo CLI Binary** — Single static executable for servers, NAS boxes, Raspberry Pi, scripts, and Docker.
-
-## Desktop App (macOS, Windows & Linux — No Terminal)
-
-Download the prepackaged Desktop App archive for your OS from **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or use the auto-detected 1-click button on the [Silo Home Page](https://attumm.github.io/silo/)):
-
-- **macOS**: `Silo-Desktop_<version>_darwin_arm64.zip` (Apple Silicon) · `Silo-Desktop_<version>_darwin_amd64.zip` (Intel) — unzip and open **`Silo.app`**. *(On first launch of an unsigned open-source app on macOS, Right-Click → **Open**.)*
-- **Windows**: `Silo-Desktop_<version>_windows_amd64.zip` · `Silo-Desktop_<version>_windows_arm64.zip` — unzip and double-click **`Silo-Desktop.exe`** (opens in a native desktop app window with zero CMD console).
-- **Linux**: `Silo-Desktop_<version>_linux_amd64.tar.gz` · `Silo-Desktop_<version>_linux_arm64.tar.gz` — run `./install-desktop.sh` once to add **Silo Desktop** to your application launcher, or run `./silo-desktop`.
-
-> **Tip:** Already installed the `silo` CLI binary? Run `silo -desktop` at any time to open the exact same visual Desktop Wrapper control panel.
+`silo` ships as a **single ~3.6 MB static executable** with zero external dependencies and zero database setup.
 
 ## macOS & Linux (One-Line Installer)
 

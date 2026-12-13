@@ -22,7 +22,6 @@ readonly=true sync=120 silo -base "$HOME/Downloads" -host 0.0.0.0:8000 -dlna=tru
 | `-sync` | `sync` | `600` | Seconds between background storage scans (`Cache` handles all requests in between with zero disk syscalls) |
 | `-external-url` | `external-url` | `not-set` | Explicit LAN/public URL (e.g. `http://192.168.1.50:8000`) placed in DLNA announcements & playlists |
 | `-cors` | `cors` | `not-set` | Allowed origin for `Access-Control-Allow-Origin` when embedding `silo` APIs on another domain |
-| `-desktop` | — | `false` | Launch the visual **Silo Desktop** GUI wrapper (choose folder & toggle capabilities without CLI flags) |
 | `-version` | — | `false` | Print `silo vX.Y.Z (<os>/<arch>)` and exit |
 
 ## Safety, Sharing & HTTPS

@@ -57,7 +57,7 @@ jobs:
       - name: Run Gate 1 Quality Verification
         run: SKIP_DOCKER=1 FUZZ_SECONDS=2s ./scripts/quality-gate.sh
 
-      - name: Build cross-OS CLI + Desktop App archives, SHA256SUMS & store manifests
+      - name: Build 7 cross-OS archives, SHA256SUMS & store manifests
         run: bash scripts/build_release.sh "${{ steps.ver.outputs.version }}"
 
       - name: Upload release archives & SHA256SUMS artifact
@@ -66,7 +66,6 @@ jobs:
           name: silo-release-assets
           path: |
             dist/silo_*
-            dist/Silo-Desktop_*
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 5
