@@ -1,0 +1,27 @@
+baseURL = "https://attumm.github.io/silo/"
+languageCode = "en-us"
+title = "silo Documentation"
+canonifyURLs = false
+relativeURLs = true
+disableKinds = ["taxonomy", "term", "RSS"]
+
+[params]
+  version = "1.0.0"
+  github = "https://github.com/Attumm/silo"
+  tagline = "Serve your own files across every device & native app you already own — from a single zero-dependency Go binary."
+
+[markup]
+  [markup.highlight]
+    noClasses = false
+    lineNos = false
+    guessSyntax = true
+  [markup.goldmark]
+    [markup.goldmark.renderer]
+      unsafe = true
+  [markup.tableOfContents]
+    startLevel = 2
+    endLevel = 3
+    ordered = false
+
+[outputs]
+  home = ["HTML", "JSON"]

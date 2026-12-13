@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/github/v/release/Attumm/silo)](https://github.com/Attumm/silo/releases)
 [![Quality Gate](https://github.com/Attumm/silo/actions/workflows/ci.yml/badge.svg)](https://github.com/Attumm/silo/actions/workflows/ci.yml)
 [![Build and Release](https://github.com/Attumm/silo/actions/workflows/release.yml/badge.svg)](https://github.com/Attumm/silo/actions/workflows/release.yml)
-[![Documentation](https://img.shields.io/badge/docs-sphinx-blue.svg)](https://attumm.github.io/silo/)
+[![Documentation](https://img.shields.io/badge/docs-hugo-00ADD8.svg)](https://attumm.github.io/silo/)
 [![Zero Go Dependencies](https://img.shields.io/badge/go.mod-0%20dependencies-00ADD8.svg)](./go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 

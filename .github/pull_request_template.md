@@ -12,7 +12,7 @@ Every version is collected on its own branch, `vX.Y.Z-pre-release`, before it go
    git checkout -b my-change origin/vX.Y.Z-pre-release
    ```
 2. **Pull request:** open this PR with **base `vX.Y.Z-pre-release`, not `master`**. Keep it to one logical change. If there is no open pre-release branch yet, target `master`, and a maintainer will retarget it.
-3. **Checks:** Quality Gate (`ci.yml`), Build and Release Binaries (`release.yml` dry-run across all 7 OS/arch targets), and Build and Deploy Documentation (`deploy_docs.yml` Sphinx `-W` dry-run) run on this PR. All of them must be green.
+3. **Checks:** Quality Gate (`ci.yml`), Build and Release Binaries (`release.yml` dry-run across all 7 OS/arch targets), and Build and Deploy Documentation (`deploy_docs.yml` Hugo `--panicOnWarning` dry-run) run on this PR. All of them must be green.
 4. **Merge:** a maintainer squash-merges this PR into the pre-release branch alongside the other changes for that version.
 5. **Release:** when the version is ready, one PR goes from `vX.Y.Z-pre-release` into `master`. Publishing the GitHub Release (`vX.Y.Z` tag) automatically builds and publishes all cross-platform binaries, `SHA256SUMS`, SLSA provenance, GHCR container images, and GitHub Pages documentation.
 
