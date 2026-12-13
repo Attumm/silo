@@ -47,13 +47,14 @@ func syncOnce(ctx context.Context) {
 		return
 	}
 
+	prevSnap := Cache.Load()
 	items := make(map[string]*File)
 	updateCache := false
 
 	for file := range fileChan {
 		filePath := file.relativePath()
-		cachedFile, found := Cache.Get(filePath)
-		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) {
+		cachedFile, found := prevSnap.Get(filePath)
+		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) || !coverFileEqual(cachedFile.CoverFile, file.CoverFile) {
 			updateCache = true
 			if !file.IsDir && file.ContentType == "" {
 				file.SetContentType()
@@ -65,16 +66,23 @@ func syncOnce(ctx context.Context) {
 	}
 	if checker, ok := ActiveStorage.(WalkErrorChecker); ok {
 		if walkErr := checker.LastWalkError(); walkErr != nil {
-			log.Printf("sync: preserving existing Cache (%d items) due to upstream walk error: %v", Cache.Length(), walkErr)
+			log.Printf("sync: preserving existing Cache (%d items) due to upstream walk error: %v", len(prevSnap.Items), walkErr)
 			return
 		}
 	}
 	if ctx.Err() != nil {
 		return
 	}
-	if updateCache || len(items) != Cache.Length() {
-		fmt.Println("update items", updateCache, len(items), Cache.Length())
+	if updateCache || len(items) != len(prevSnap.Items) {
+		fmt.Println("update items", updateCache, len(items), len(prevSnap.Items))
 		Cache.Update(items)
 	}
 	fmt.Println("ingestion took:", time.Since(start))
+}
+
+func coverFileEqual(a, b *File) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Name == b.Name && a.Size == b.Size && a.ModDate == b.ModDate && a.ETag == b.ETag && a.StorageKey == b.StorageKey
 }

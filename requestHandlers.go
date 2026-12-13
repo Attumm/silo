@@ -4,15 +4,18 @@ import (
 	"bufio"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,7 +55,7 @@ func checkAPIKey(w http.ResponseWriter, r *http.Request) bool {
 				got = strings.TrimPrefix(auth, "Bearer ")
 			}
 		}
-		if got != apiKey {
+		if !secretEqual(got, apiKey) {
 			ErrorResponse(w, "Unauthorized", http.StatusUnauthorized)
 			return false
 		}
@@ -101,36 +104,94 @@ func resolveOverrideContentType(asParam, fallback string) string {
 		return "text/vtt; charset=utf-8"
 	case "pdf":
 		return "application/pdf"
-	default:
-		if strings.Contains(as, "/") && !strings.ContainsAny(as, "\r\n") {
-			return as
-		}
+	}
+	// Explicit MIME overrides are limited to passive media types so ?as= can
+	// never turn an uploaded file into HTML/SVG/JS on silo's own origin.
+	mt, _, err := mime.ParseMediaType(as)
+	if err != nil || mt == "image/svg+xml" {
 		return fallback
 	}
+	switch {
+	case strings.HasPrefix(mt, "video/"), strings.HasPrefix(mt, "audio/"), strings.HasPrefix(mt, "image/"),
+		mt == "text/plain", mt == "text/vtt", mt == "application/pdf", mt == "application/json", mt == "application/octet-stream":
+		return mt
+	}
+	return fallback
+}
+
+// isActiveContentType reports whether a browser would execute script in ct.
+func isActiveContentType(ct string) bool {
+	ct = strings.ToLower(ct)
+	return strings.Contains(ct, "html") || strings.Contains(ct, "xml") || strings.Contains(ct, "svg") || strings.Contains(ct, "javascript")
+}
+
+// sizeOnlyReadSeeker satisfies http.ServeContent on HEAD requests purely from
+// in-memory Snapshot metadata without opening a file descriptor or S3 stream.
+type sizeOnlyReadSeeker struct {
+	size int64
+	pos  int64
+}
+
+func (s *sizeOnlyReadSeeker) Read(_ []byte) (int, error) { return 0, io.EOF }
+func (s *sizeOnlyReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = s.pos + offset
+	case io.SeekEnd:
+		next = s.size + offset
+	default:
+		return 0, errors.New("invalid whence")
+	}
+	if next < 0 {
+		return 0, errors.New("negative seek position")
+	}
+	s.pos = next
+	return next, nil
 }
 
 func serveFileFromStorage(w http.ResponseWriter, r *http.Request, file *File) {
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
+	asParam := r.URL.Query().Get("as")
+	isVTTConvert := strings.EqualFold(asParam, "vtt") && strings.HasSuffix(strings.ToLower(file.Name), ".srt")
+	ct := resolveOverrideContentType(asParam, file.ContentType)
+	if ct == "" {
+		ct = "application/octet-stream"
 	}
-	rsc, err := ActiveStorage.Open(r.Context(), file)
+
+	// Zero-syscall HEAD fast path: serve Content-Length, Last-Modified, ETag,
+	// conditional 304, and DLNA headers directly from the in-memory Snapshot.
+	if r.Method == http.MethodHead && !isVTTConvert && file.Size >= 0 {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Type", ct)
+		if isActiveContentType(ct) {
+			w.Header().Set("Content-Security-Policy", "sandbox")
+		}
+		setDLNAStreamHeaders(w, r, file, ct)
+		http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), &sizeOnlyReadSeeker{size: file.Size})
+		return
+	}
+
+	rsc, err := activeStorage().Open(r.Context(), file)
 	if err != nil {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
 	defer rsc.Close()
 
-	asParam := r.URL.Query().Get("as")
-	ct := resolveOverrideContentType(asParam, file.ContentType)
-	if strings.EqualFold(asParam, "vtt") && strings.HasSuffix(strings.ToLower(file.Name), ".srt") {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if isVTTConvert {
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte(convertSRTToVTT(rsc)))
 		return
 	}
 
-	if ct != "" {
-		w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Type", ct)
+	if isActiveContentType(ct) {
+		// Stored files are untrusted: render HTML/SVG in an opaque origin.
+		w.Header().Set("Content-Security-Policy", "sandbox")
 	}
 	setDLNAStreamHeaders(w, r, file, ct)
 	http.ServeContent(w, r, file.Name, time.Unix(file.ModDate, 0), rsc)
@@ -149,14 +210,15 @@ func handleParameters(w http.ResponseWriter, r *http.Request) []ListFile {
 	searchQ := strings.TrimSpace(q.Get("q"))
 	mediaType := strings.TrimSpace(q.Get("type"))
 
+	snap := Cache.Load()
 	var listItems []ListFile
 	if filterGiven {
-		listItems = filter(Cache, filters)
+		listItems = filter(snap, filters)
 	} else if typeAheadGiven {
-		listItems = listTypeAhead(Cache, typeAhead[0])
+		listItems = listTypeAhead(snap, typeAhead[0])
 		sortBy(listItems, "name")
 	} else {
-		listItems = list(Cache)
+		listItems = list(snap)
 	}
 
 	if searchQ != "" {
@@ -189,43 +251,41 @@ func handleParameters(w http.ResponseWriter, r *http.Request) []ListFile {
 	// Set Total-Items BEFORE pagination/limit slicing
 	w.Header().Set("Total-Items", strconv.Itoa(len(listItems)))
 
-	if !limitGiven && !pageGiven {
-		return listItems
+	if pageGiven || pageSizeGiven {
+		pageSize := 10
+		if pageSizeGiven {
+			pageSize = intMoreDefault(pageSizeStr[0], 1)
+		}
+		page := 1
+		if pageGiven {
+			page = intMoreDefault(pageStr[0], 1)
+		}
+		w.Header().Set("Page", strconv.Itoa(page))
+		w.Header().Set("Page-Size", strconv.Itoa(pageSize))
+		listItems = pageOf(listItems, page, pageSize)
 	}
-
-	limit := len(listItems)
 	if limitGiven {
-		limit = intMoreDefault(limitStr[0], 1)
+		if limit := intMoreDefault(limitStr[0], 1); limit < len(listItems) {
+			listItems = listItems[:limit]
+		}
 	}
+	return listItems
+}
 
-	pageSize := 10
-	if pageSizeGiven {
-		pageSize = intMoreDefault(pageSizeStr[0], 1)
-	}
-
-	page := 1
-	if pageGiven {
-		page = intMoreDefault(pageStr[0], 1)
-	}
-	w.Header().Set("Page", strconv.Itoa(page))
-	w.Header().Set("Page-Size", strconv.Itoa(pageSize))
-
-	start := (page - 1) * pageSize
-	if start >= len(listItems) {
+// pageOf returns the 1-based page of items without overflowing on huge inputs.
+func pageOf(items []ListFile, page, pageSize int) []ListFile {
+	if page < 1 || pageSize < 1 || page-1 > len(items)/pageSize {
 		return []ListFile{}
 	}
-	end := start + pageSize
-	if end > len(listItems) {
-		end = len(listItems)
+	start := (page - 1) * pageSize
+	if start >= len(items) {
+		return []ListFile{}
 	}
-	if len(listItems) <= limit {
-		return listItems[start:end]
+	end := len(items)
+	if pageSize < end-start {
+		end = start + pageSize
 	}
-	listItems = listItems[start:end]
-	if len(listItems) < limit {
-		return listItems
-	}
-	return listItems[:limit]
+	return items[start:end]
 }
 
 // REST API functions
@@ -273,13 +333,14 @@ func detailRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
 	}
-	file, found := Cache.Get(filename)
+	snap := Cache.Load()
+	file, found := snap.Get(filename)
 	if !found {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(file.ListFile())
+	json.NewEncoder(w).Encode(file.listFile(snap))
 }
 
 func contentRest(w http.ResponseWriter, r *http.Request) {
@@ -302,10 +363,7 @@ func contentRest(w http.ResponseWriter, r *http.Request) {
 		if !checkWriteAccess(w, r) {
 			return
 		}
-		if ActiveStorage == nil {
-			ActiveStorage = initStorage()
-		}
-		if err := ActiveStorage.Delete(r.Context(), file); err != nil {
+		if err := activeStorage().Delete(r.Context(), file); err != nil {
 			ErrorResponse(w, "File not found", http.StatusNotFound)
 			return
 		}
@@ -333,10 +391,7 @@ func deleteRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
-	}
-	if err := ActiveStorage.Delete(r.Context(), file); err != nil {
+	if err := activeStorage().Delete(r.Context(), file); err != nil {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
@@ -396,10 +451,14 @@ func handleMultipartUpload(w http.ResponseWriter, r *http.Request, forcedPrefix 
 	}
 
 	clFilename := cleanFilename(handler.Filename)
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
+	var relKey string
+	var dirOut []string
+	if forcedPrefix == nil {
+		relKey, dirOut, err = activeStorage().Put(r.Context(), dirs, clFilename, file)
+	} else {
+		// Inbox is write-only: never replace an earlier drop, pick "name (n).ext".
+		relKey, dirOut, clFilename, err = createUnique(r, dirs, clFilename, file)
 	}
-	relKey, dirOut, err := ActiveStorage.Put(r.Context(), dirs, clFilename, file)
 	if err != nil {
 		ErrorResponse(w, "Invalid filename or directory", http.StatusBadRequest)
 		return
@@ -414,6 +473,25 @@ func handleMultipartUpload(w http.ResponseWriter, r *http.Request, forcedPrefix 
 		ContentURL:  "/content/" + url.PathEscape(relKey),
 		Directories: dirOut,
 	})
+}
+
+func createUnique(r *http.Request, dirs []string, filename string, src io.ReadSeeker) (string, []string, string, error) {
+	ext := filepath.Ext(filename)
+	stem := strings.TrimSuffix(filename, ext)
+	for i := 0; i < 100; i++ {
+		name := filename
+		if i > 0 {
+			name = fmt.Sprintf("%s (%d)%s", stem, i, ext)
+		}
+		if _, err := src.Seek(0, io.SeekStart); err != nil {
+			return "", nil, "", err
+		}
+		relKey, dirOut, err := activeStorage().Create(r.Context(), dirs, name, src)
+		if !errors.Is(err, os.ErrExist) {
+			return relKey, dirOut, name, err
+		}
+	}
+	return "", nil, "", os.ErrExist
 }
 
 func cycleRest(w http.ResponseWriter, r *http.Request) {
@@ -460,10 +538,7 @@ func vttRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Subtitle exceeds size limit", http.StatusRequestEntityTooLarge)
 		return
 	}
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
-	}
-	rsc, err := ActiveStorage.Open(r.Context(), file)
+	rsc, err := activeStorage().Open(r.Context(), file)
 	if err != nil {
 		ErrorResponse(w, "Subtitle not found", http.StatusNotFound)
 		return
@@ -503,9 +578,6 @@ func remuxRest(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	if ActiveStorage == nil {
-		ActiveStorage = initStorage()
-	}
 
 	select {
 	case remuxSem <- struct{}{}:
@@ -524,7 +596,7 @@ func remuxRest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if inputSpec == "pipe:0" {
-		opened, openErr := ActiveStorage.Open(r.Context(), file)
+		opened, openErr := activeStorage().Open(r.Context(), file)
 		if openErr != nil {
 			ErrorResponse(w, "File not found", http.StatusNotFound)
 			return
@@ -632,12 +704,13 @@ func viewView(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
 	}
-	file, found := Cache.Get(filename)
+	snap := Cache.Load()
+	file, found := snap.Get(filename)
 	if !found {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
-	lf := file.ListFile()
+	lf := file.listFile(snap)
 	safeName := template.HTMLEscapeString(file.Name)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, `<!DOCTYPE html><html><body>
@@ -655,13 +728,14 @@ func videoView(w http.ResponseWriter, r *http.Request) {
 		ErrorResponse(w, "Unable to parse URL", http.StatusBadRequest)
 		return
 	}
-	file, found := Cache.Get(filename)
+	snap := Cache.Load()
+	file, found := snap.Get(filename)
 	if !found {
 		ErrorResponse(w, "File not found", http.StatusNotFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := videoTmpl.Execute(w, file.ListFile()); err != nil {
+	if err := videoTmpl.Execute(w, file.listFile(snap)); err != nil {
 		log.Printf("videoView template error: %v", err)
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var Cache = &CacheFiles{Items: make(CacheMap)}
+var Cache = newCacheFiles()
 
 func init() {
 	SETTINGS.SetParsed("base", "/files", "set the basedir", BasePathParser)

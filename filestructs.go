@@ -8,69 +8,69 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
-// Global Cache Readonly for user input.
-// Sync goroutine is responsible for updating the cache.
+// CacheMap maps a relative key ("/dir/name") to its File.
 type CacheMap map[string]*File
-type CacheFiles struct {
-	Cycle    int64
-	UpdateID uint32
-	Items    CacheMap
-	Mu       sync.RWMutex
-}
 type ListFiles []ListFile
 
-func (c *CacheFiles) Set(k string, f *File) {
-	c.Mu.Lock()
-	defer c.Mu.Unlock()
-	c.Items[k] = f
+// CacheFiles publishes immutable Snapshots. Only the sync goroutine calls
+// Update; request handlers Load a snapshot once and read it without locking.
+// Items is only read once to seed snap when constructed via &CacheFiles{Items: ...}.
+type CacheFiles struct {
+	Items CacheMap
+	snap  atomic.Pointer[Snapshot]
 }
 
-func (c *CacheFiles) Get(k string) (*File, bool) {
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	found, ok := c.Items[k]
-	return found, ok
+func newCacheFiles() *CacheFiles {
+	c := &CacheFiles{}
+	c.snap.Store(buildSnapshot(CacheMap{}, 0, 0))
+	return c
+}
+
+// Load returns the current snapshot; it is never nil.
+func (c *CacheFiles) Load() *Snapshot {
+	if s := c.snap.Load(); s != nil {
+		return s
+	}
+	seed := make(CacheMap, len(c.Items))
+	for k, v := range c.Items {
+		seed[k] = v
+	}
+	initSnap := buildSnapshot(seed, 0, 0)
+	if c.snap.CompareAndSwap(nil, initSnap) {
+		return initSnap
+	}
+	return c.snap.Load()
 }
 
 func (c *CacheFiles) Update(newItems CacheMap) {
-	c.Mu.Lock()
-	defer c.Mu.Unlock()
-	c.Cycle = time.Now().UnixNano()
-	c.UpdateID++
-	if c.UpdateID == 0 {
-		c.UpdateID = 1
+	prev := c.Load()
+	id := prev.UpdateID + 1
+	if id == 0 {
+		id = 1
 	}
-	c.Items = newItems
+	c.snap.Store(buildSnapshot(newItems, time.Now().UnixNano(), id))
 }
 
-func (c *CacheFiles) SystemUpdateID() uint32 {
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	if c.UpdateID == 0 {
-		return 1
+// Set publishes a copy of the current snapshot with k replaced.
+func (c *CacheFiles) Set(k string, f *File) {
+	prev := c.Load()
+	items := make(CacheMap, len(prev.Items)+1)
+	for key, v := range prev.Items {
+		items[key] = v
 	}
-	return c.UpdateID
+	items[k] = f
+	c.snap.Store(buildSnapshot(items, prev.Cycle, prev.UpdateID))
 }
 
-func (c *CacheFiles) Length() int {
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	return len(c.Items)
-}
-
-func (c *CacheFiles) LastCycle() int64 {
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	return c.Cycle
-}
-
-func (c *CacheFiles) LastCycleSec() int {
-	return int(c.LastCycle() / 1e9)
-}
+func (c *CacheFiles) Get(k string) (*File, bool) { return c.Load().Get(k) }
+func (c *CacheFiles) Length() int                { return len(c.Load().Items) }
+func (c *CacheFiles) LastCycle() int64           { return c.Load().Cycle }
+func (c *CacheFiles) LastCycleSec() int          { return int(c.LastCycle() / 1e9) }
+func (c *CacheFiles) SystemUpdateID() uint32     { return c.Load().SystemUpdateID() }
 
 type ShadowMeta struct {
 	Title       string   `json:"Title,omitempty"`
@@ -108,6 +108,7 @@ type File struct {
 	MetaETag    string
 	StorageKey  string
 	Meta        *ShadowMeta
+	CoverFile   *File
 }
 
 type ListFile struct {
@@ -251,30 +252,13 @@ func (f *File) SetContentType() {
 	f.ContentType = detectContentTypeByNameOrHeader(f.Name, nil)
 }
 
-func findPairedSubtitle(c *CacheFiles, f File) (*File, bool) {
-	if c == nil || f.IsDir {
-		return nil, false
-	}
-	ext := filepath.Ext(f.Name)
-	if ext == "" {
-		return nil, false
-	}
-	switch strings.ToLower(ext) {
-	case ".srt", ".vtt", ".ass":
-		return nil, false
-	}
-	stem := strings.TrimSuffix(f.Name, ext)
-	dirPrefix := path.Dir(f.relativePath())
-	for _, subExt := range []string{".vtt", ".srt", ".ass"} {
-		candKey := path.Join(dirPrefix, stem+subExt)
-		if subFile, ok := c.Get(candKey); ok && !subFile.IsDir {
-			return subFile, true
-		}
-	}
-	return nil, false
+// ListFile projects f for API responses against the active Snapshot.
+func (f File) ListFile() ListFile {
+	return f.listFile(Cache.Load())
 }
 
-func (f File) ListFile() ListFile {
+// listFile projects f for API responses, using snap to attach a paired subtitle.
+func (f File) listFile(snap *Snapshot) ListFile {
 	lf := ListFile{
 		Name:        f.Name,
 		ModDate:     f.ModDate,
@@ -290,7 +274,7 @@ func (f File) ListFile() ListFile {
 	}
 	if !f.IsDir {
 		lf.VlcURL = f.urlFor("vlc")
-		if sub, ok := findPairedSubtitle(Cache, f); ok {
+		if sub, ok := snap.Subtitle(&f); ok {
 			lf.SubtitleURL = sub.urlFor("vtt")
 		}
 	}

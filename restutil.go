@@ -21,16 +21,8 @@ type UploadSuccesResponse struct {
 	Directories []string
 }
 
-func filter(c *CacheFiles, filters []string) []ListFile {
-	newItems := []ListFile{}
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	for _, file := range c.Items {
-		if notContains(file.Name, filters) {
-			newItems = append(newItems, file.ListFile())
-		}
-	}
-	return newItems
+func filter(snap *Snapshot, filters []string) []ListFile {
+	return snap.ListFiles(func(f *File) bool { return notContains(f.Name, filters) })
 }
 
 func notContains(item string, searchTerms []string) bool {
@@ -61,26 +53,12 @@ func exclude(items []ListFile, filters []string) []ListFile {
 	return newItems
 }
 
-func list(c *CacheFiles) []ListFile {
-	newItems := []ListFile{}
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	for _, file := range c.Items {
-		newItems = append(newItems, file.ListFile())
-	}
-	return newItems
+func list(snap *Snapshot) []ListFile {
+	return snap.ListFiles(nil)
 }
 
-func listTypeAhead(c *CacheFiles, prefix string) []ListFile {
-	newItems := []ListFile{}
-	c.Mu.RLock()
-	defer c.Mu.RUnlock()
-	for _, file := range c.Items {
-		if strings.HasPrefix(file.Name, prefix) {
-			newItems = append(newItems, file.ListFile())
-		}
-	}
-	return newItems
+func listTypeAhead(snap *Snapshot, prefix string) []ListFile {
+	return snap.ListFiles(func(f *File) bool { return strings.HasPrefix(f.Name, prefix) })
 }
 
 func subDir(full, sub []string) bool {

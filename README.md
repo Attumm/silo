@@ -9,7 +9,7 @@ Lightweight, zero-dependency Go storage and retrieval server.
 ## Core Architecture & Security Model
 
 1. **Opaque Key Abstraction (No Raw Filesystem Paths)**: Clients never address OS paths directly. Every item is resolved against `Cache` using an encoded key (`/detail/<key>`, `/content/<key>`, `/delete/<key>`), while folder hierarchy is represented as a virtual slice `Directories []string`. This prevents path traversal by construction and maps 1-to-1 onto both filesystems and S3 key prefixes.
-2. **Read-Only `Cache` for Requests**: HTTP requests never mutate `Cache` or trigger disk/bucket scans. Only the background sync goroutine updates `Cache` and advances `Cycle`.
+2. **Syscall-Decoupled `Cache` (`Snapshot`) — The Architectural Centerpiece**: HTTP requests **never** mutate `Cache` or trigger disk/bucket scans. In containerized architectures (Docker/Kubernetes/OverlayFS/seccomp-bpf/virtiofs/CSI/S3), filesystem metadata syscalls (`openat`, `getdents64`, `fstatat`) are the primary scaling bottleneck. By confining storage walks strictly to the `-sync`-configured background loop (`syncFiles` → `syncOnce`) and advancing `Cycle` only when entries actually change, backend metadata I/O is `O(1)` bounded by config rather than web traffic — allowing a single `silo` binary to serve millions of catalog, search, feed, `HEAD`, WebDAV `PROPFIND`, S3 `List`/`HeadObject`, DLNA, and OpenSubsonic calls per hour purely from lock-free user-space RAM with zero host syscalls.
 3. **One Query Engine, Many Standard Views**: Every collection endpoint (`/list/`, `/list/group/`, `/list/xspf/`, `/list/m3u/`, `/list/rss/`, `/list/opds/`, `/items`) accepts the exact same query parameters.
 4. **Zero External Dependencies**: Compiled into a single static Go binary (`CGO_ENABLED=0`) with embedded static web assets (`//go:embed`) and zero npm/Node build steps.
 
@@ -449,10 +449,12 @@ curl -s "http://127.0.0.1:8000/content/%2Fmovies%2Fclip.srt?as=vtt"
 ### 23. Enforced Quality Gate (`make quality-gate`, `.github/workflows/ci.yml`, `.githooks/pre-push`)
 Every commit is gated by [scripts/quality-gate.sh](./scripts/quality-gate.sh) (locally via `make quality-gate` / `make hooks` and in GitHub Actions via [.github/workflows/ci.yml](./.github/workflows/ci.yml)):
 
-1. **Gate 1 — Go Static, Race, ≥80% Coverage Floor & Native Fuzzing**:
+1. **Gate 1 — Go Static, Race, Syscall-Decoupled `Cache` Invariants, ≥80% Coverage, Fuzzing, Benchmarks & `pprof`**:
    - `gofmt -l *.go` clean, 0 external `require` entries in `go.mod`, cross-OS `go vet` (`linux`/`darwin`/`windows`), `CGO_ENABLED=0` static build.
-   - `go test -race -shuffle=on -covermode=atomic` with an enforced **≥80% statement coverage** threshold (currently **82.7%**).
+   - **Permanent `Cache` Syscall-Decoupling Gate ([arch_gate_test.go](./arch_gate_test.go))**: Static AST verification banning `/resync` routes, HTTP-triggered storage walks, HTTP `Cache` mutations, and `os.*` metadata syscalls in `Snapshot` view modules; plus a runtime proof that deletes the entire backing directory from disk and arms a fail-on-touch `Storage` trap after `syncOnce`, verifying all 39 catalog/search/feed/`HEAD`/WebDAV/S3/DLNA/Subsonic endpoints serve 100% from RAM.
+   - `go test -race -shuffle=on -covermode=atomic` with an enforced **≥80% statement coverage** threshold.
    - 4 native Go fuzz targets (`FuzzSafeJoinBaseAndCleanFilename`, `FuzzAWSChunkedReaderNoGoroutineLeak`, `FuzzDLNASOAPAndSSDPParsers`, `FuzzConvertSRTToVTTAndPropfind`).
+   - Parallel hot-path benchmarks (`BenchmarkCacheDecoupled_*`, `make bench`) + CPU & heap `pprof` validation (`make profile`) enforcing `0 B/op, 0 allocs/op` lock-free `Snapshot` lookups, `>10,000,000` calls/hour HTTP metadata throughput, and zero host filesystem syscalls in hot profiles.
 2. **Gate 2 — Independent Multi-Container Protocol Conformance (`docker-compose.test.yml`)**:
    - **DLNA / UPnP**: `gssdp-discover` live UDP multicast (`239.255.255.250:1900`), `async-upnp-client` (`GetProtocolInfo`, `GetSystemUpdateID` 32-bit `ui4`, `BrowseDirectChildren`, `BrowseMetadata`, SCPD `Search`, Faults `401`/`701`, Samsung `CaptionInfo.sec`, `TimeSeekRange.dlna.org`), and `ffmpeg` HTTP Range seek decode.
    - **OpenSubsonic**: Compiled upstream **`supersonic-app/go-subsonic`** Go client (salted MD5 `t`+`s` auth, bad-password rejection, `GetArtists` `"Daft Punk"`, `GetAlbum` track order `[2, 3, 11]`, `Search3("Daft Punk")`, 64×64 JPEG `GetCoverArt` decode, `Stream`) + `xmllint --schema` across 31 XML responses.

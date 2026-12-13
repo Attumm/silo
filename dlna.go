@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,7 +175,7 @@ func setDLNAStreamHeaders(w http.ResponseWriter, r *http.Request, file *File, ct
 		w.Header().Set("TimeSeekRange.dlna.org", fmt.Sprintf("npt=%s-%s/%s bytes=0-%d/%d", startNPT, dur, dur, endByte, file.Size))
 	}
 	if r.Header.Get("getCaptionInfo.sec") == "1" && file != nil {
-		if sub, hasSub := findPairedSubtitle(Cache, *file); hasSub {
+		if sub, hasSub := Cache.Load().Subtitle(file); hasSub {
 			w.Header().Set("CaptionInfo.sec", baseExternalURL(r)+sub.urlFor("content"))
 		}
 	}
@@ -610,28 +611,28 @@ func upnpClassFor(f *File) (string, bool) {
 	}
 }
 
-func dlnaDirectChildren(dirRel string) []*File {
-	wantDirs := removeEmpty(strings.Split(dirRel, "/"))
+// dlnaDirectChildren returns a fresh (sortable) slice of dir's DLNA-visible children.
+func dlnaDirectChildren(snap *Snapshot, dirRel string) []*File {
 	var out []*File
-	Cache.Mu.RLock()
-	for _, item := range Cache.Items {
-		itemDirs := removeEmpty(strings.Split(toSlashPath(item.RelPath), "/"))
-		if len(itemDirs) != len(wantDirs) || !equalSlice(itemDirs, wantDirs) {
-			continue
-		}
+	for _, item := range snap.Children(dirRel) {
 		if _, ok := upnpClassFor(item); ok {
 			out = append(out, item)
 		}
 	}
-	Cache.Mu.RUnlock()
-
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].IsDir != out[j].IsDir {
-			return out[i].IsDir
-		}
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
-	})
 	return out
+}
+
+// pageBounds clamps a UPnP StartingIndex/RequestedCount window to total
+// without overflowing on hostile values.
+func pageBounds(total, start, count int) (int, int) {
+	if start < 0 || start > total {
+		start = min(max(start, 0), total)
+	}
+	end := total
+	if count > 0 && count < total-start {
+		end = start + count
+	}
+	return start, end
 }
 
 func dlnaTitleFor(f *File) string {
@@ -677,9 +678,10 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 	sortCrit := extractSOAPParam(raw, "SortCriteria")
 
 	base := baseExternalURL(r)
+	snap := Cache.Load()
 
 	if strings.EqualFold(browseFlag, "BrowseMetadata") {
-		didl, ok := buildBrowseMetadataDIDL(base, objectID)
+		didl, ok := buildBrowseMetadataDIDL(snap, base, objectID)
 		if !ok {
 			writeSOAPFault(w, 701, "No such object")
 			return
@@ -697,7 +699,7 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 		dirRel = "/"
 	} else if strings.HasPrefix(objectID, "dir:") {
 		dirRel = strings.TrimPrefix(objectID, "dir:")
-		if f, ok := Cache.Get(dirRel); !ok || !f.IsDir {
+		if f, ok := snap.Get(dirRel); !ok || !f.IsDir {
 			writeSOAPFault(w, 701, "No such object")
 			return
 		}
@@ -706,24 +708,15 @@ func dlnaHandleBrowse(w http.ResponseWriter, r *http.Request, raw string, update
 		return
 	}
 
-	children := dlnaDirectChildren(dirRel)
+	children := dlnaDirectChildren(snap, dirRel)
 	if sortCrit != "" {
 		sortDLNAItems(children, sortCrit)
 	}
 	total := len(children)
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	if startIdx > total {
-		startIdx = total
-	}
-	endIdx := total
-	if reqCount > 0 && startIdx+reqCount < endIdx {
-		endIdx = startIdx + reqCount
-	}
+	startIdx, endIdx := pageBounds(total, startIdx, reqCount)
 	page := children[startIdx:endIdx]
 
-	didl := buildDIDLList(base, page)
+	didl := buildDIDLList(snap, base, page)
 	resp := fmt.Sprintf(
 		`<u:BrowseResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Result>%s</Result><NumberReturned>%d</NumberReturned><TotalMatches>%d</TotalMatches><UpdateID>%d</UpdateID></u:BrowseResponse>`,
 		xmlEscape(didl), len(page), total, updateID,
@@ -738,6 +731,7 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 	if containerID == "" {
 		containerID = extractSOAPParam(raw, "ObjectID")
 	}
+	snap := Cache.Load()
 	dirPrefix := ""
 	if containerID != "" && containerID != "0" {
 		if !strings.HasPrefix(containerID, "dir:") {
@@ -745,7 +739,7 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 			return
 		}
 		dirRel := strings.TrimPrefix(containerID, "dir:")
-		if f, ok := Cache.Get(dirRel); !ok || !f.IsDir {
+		if f, ok := snap.Get(dirRel); !ok || !f.IsDir {
 			writeSOAPFault(w, 710, "No such container")
 			return
 		}
@@ -763,9 +757,17 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 	reqCount, _ := strconv.Atoi(extractSOAPParam(raw, "RequestedCount"))
 	sortCrit := extractSOAPParam(raw, "SortCriteria")
 
+	// Class clauses are alternatives ("videoItem or audioItem"); an item
+	// matches when it belongs to any requested class.
+	var wantClasses []string
+	for _, c := range []string{"videoItem", "audioItem", "imageItem"} {
+		if strings.Contains(criteria, strings.ToLower(c)) {
+			wantClasses = append(wantClasses, c)
+		}
+	}
+
 	var matched []*File
-	Cache.Mu.RLock()
-	for _, f := range Cache.Items {
+	for _, f := range snap.Items {
 		if f.IsDir {
 			continue
 		}
@@ -776,13 +778,7 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 		if !ok {
 			continue
 		}
-		if strings.Contains(criteria, "videoitem") && !strings.Contains(cls, "videoItem") {
-			continue
-		}
-		if strings.Contains(criteria, "audioitem") && !strings.Contains(cls, "audioItem") {
-			continue
-		}
-		if strings.Contains(criteria, "imageitem") && !strings.Contains(cls, "imageItem") {
+		if len(wantClasses) > 0 && !slices.ContainsFunc(wantClasses, func(c string) bool { return strings.Contains(cls, c) }) {
 			continue
 		}
 		if titleSubstr != "" && !strings.Contains(strings.ToLower(dlnaTitleFor(f)), titleSubstr) && !strings.Contains(strings.ToLower(f.Name), titleSubstr) {
@@ -790,22 +786,12 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 		}
 		matched = append(matched, f)
 	}
-	Cache.Mu.RUnlock()
 
 	sortDLNAItems(matched, sortCrit)
 	total := len(matched)
-	if startIdx < 0 {
-		startIdx = 0
-	}
-	if startIdx > total {
-		startIdx = total
-	}
-	endIdx := total
-	if reqCount > 0 && startIdx+reqCount < endIdx {
-		endIdx = startIdx + reqCount
-	}
+	startIdx, endIdx := pageBounds(total, startIdx, reqCount)
 	page := matched[startIdx:endIdx]
-	didl := buildDIDLList(baseExternalURL(r), page)
+	didl := buildDIDLList(snap, baseExternalURL(r), page)
 	resp := fmt.Sprintf(
 		`<u:SearchResponse xmlns:u="urn:schemas-upnp-org:service:ContentDirectory:1"><Result>%s</Result><NumberReturned>%d</NumberReturned><TotalMatches>%d</TotalMatches><UpdateID>%d</UpdateID></u:SearchResponse>`,
 		xmlEscape(didl), len(page), total, updateID,
@@ -813,36 +799,36 @@ func dlnaHandleSearch(w http.ResponseWriter, r *http.Request, raw string, update
 	writeSOAPEnvelope(w, resp)
 }
 
-func buildBrowseMetadataDIDL(base, objectID string) (string, bool) {
+func buildBrowseMetadataDIDL(snap *Snapshot, base, objectID string) (string, bool) {
 	var b strings.Builder
 	b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">`)
 	if objectID == "0" {
-		cnt := len(dlnaDirectChildren("/"))
+		cnt := len(dlnaDirectChildren(snap, "/"))
 		b.WriteString(fmt.Sprintf(`<container id="0" parentID="-1" restricted="1" searchable="1" childCount="%d"><dc:title>%s</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>`, cnt, xmlEscape(dlnaFriendlyName())))
 		b.WriteString(`</DIDL-Lite>`)
 		return b.String(), true
 	}
 	key := strings.TrimPrefix(strings.TrimPrefix(objectID, "dir:"), "item:")
-	f, ok := Cache.Get(key)
+	f, ok := snap.Get(key)
 	if !ok {
 		return "", false
 	}
-	writeDIDLEntry(&b, base, f)
+	writeDIDLEntry(&b, snap, base, f)
 	b.WriteString(`</DIDL-Lite>`)
 	return b.String(), true
 }
 
-func buildDIDLList(base string, items []*File) string {
+func buildDIDLList(snap *Snapshot, base string, items []*File) string {
 	var b strings.Builder
 	b.WriteString(`<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:sec="http://www.sec.co.kr/">`)
 	for _, f := range items {
-		writeDIDLEntry(&b, base, f)
+		writeDIDLEntry(&b, snap, base, f)
 	}
 	b.WriteString(`</DIDL-Lite>`)
 	return b.String()
 }
 
-func writeDIDLEntry(b *strings.Builder, base string, f *File) {
+func writeDIDLEntry(b *strings.Builder, snap *Snapshot, base string, f *File) {
 	rel := f.relativePath()
 	parentID := dlnaParentID(rel)
 	id := dlnaObjectID(f)
@@ -851,7 +837,7 @@ func writeDIDLEntry(b *strings.Builder, base string, f *File) {
 		title = f.Meta.Title
 	}
 	if f.IsDir {
-		childCnt := len(dlnaDirectChildren(rel))
+		childCnt := len(dlnaDirectChildren(snap, rel))
 		b.WriteString(fmt.Sprintf(
 			`<container id="%s" parentID="%s" restricted="1" searchable="1" childCount="%d"><dc:title>%s</dc:title><upnp:class>object.container.storageFolder</upnp:class></container>`,
 			xmlEscape(id), xmlEscape(parentID), childCnt, xmlEscape(title),
@@ -907,7 +893,7 @@ func writeDIDLEntry(b *strings.Builder, base string, f *File) {
 	b.WriteString(`<upnp:class>` + cls + `</upnp:class>`)
 	b.WriteString(fmt.Sprintf(`<res %s>%s</res>`, resAttrs.String(), xmlEscape(contentURL)))
 
-	if sub, hasSub := findPairedSubtitle(Cache, *f); hasSub {
+	if sub, hasSub := snap.Subtitle(f); hasSub {
 		subURL := base + sub.urlFor("content")
 		b.WriteString(`<sec:CaptionInfoEx sec:type="srt">` + xmlEscape(subURL) + `</sec:CaptionInfoEx>`)
 		b.WriteString(`<sec:CaptionInfo sec:type="srt">` + xmlEscape(subURL) + `</sec:CaptionInfo>`)
