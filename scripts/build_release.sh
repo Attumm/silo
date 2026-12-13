@@ -96,14 +96,17 @@ PY
   fi
 done
 
+echo "  -> Packaging cross-OS Silo Desktop GUI bundles (macOS .app, Windows GUI .exe, Linux Desktop)"
+python3 scripts/package_desktop.py "$VERSION" "$OUT_DIR" "$STAGING_ROOT/desktop"
+
 echo "  -> Generating and verifying SHA256SUMS"
 (
   cd "$OUT_DIR"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum silo_* > SHA256SUMS
+    sha256sum silo_* Silo-Desktop_* > SHA256SUMS
     sha256sum -c SHA256SUMS
   else
-    shasum -a 256 silo_* > SHA256SUMS
+    shasum -a 256 silo_* Silo-Desktop_* > SHA256SUMS
     shasum -a 256 -c SHA256SUMS
   fi
 )
@@ -114,5 +117,5 @@ mkdir -p "$OUT_DIR/stores"
 cp -R "$STAGING_ROOT/stores/"* "$OUT_DIR/stores/"
 
 echo "=================================================================="
-echo "Built $(ls -1 "$OUT_DIR"/silo_* | wc -l | tr -d ' ') release archives + SHA256SUMS + store manifests"
+echo "Built $(ls -1 "$OUT_DIR"/silo_* "$OUT_DIR"/Silo-Desktop_* | wc -l | tr -d ' ') release archives + SHA256SUMS + store manifests"
 echo "=================================================================="

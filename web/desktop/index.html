@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Silo Desktop</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <aside class="control-sidebar" id="controlSidebar" aria-label="Silo Desktop Controls">
+      <header class="sb-header">
+        <div class="brand-row">
+          <div class="brand-logo" aria-hidden="true">S</div>
+          <div>
+            <div class="brand-title">Silo <span class="brand-sub">Desktop</span></div>
+            <div class="brand-ver" id="versionLabel">v1.0.0</div>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button type="button" class="icon-btn" id="themeToggleBtn" title="Toggle Light / Dark theme" aria-label="Toggle theme">◐</button>
+          <button type="button" class="ghost-danger-btn" id="quitAppBtn" title="Stop Silo and quit Desktop app">Quit</button>
+        </div>
+      </header>
+
+      <div class="sb-scroll">
+        <!-- Power & Live Status Card -->
+        <section class="card status-card">
+          <div class="status-row">
+            <div class="status-indicator">
+              <span class="status-dot" id="statusDot"></span>
+              <div>
+                <div class="status-headline" id="statusHeadline">Checking…</div>
+                <div class="status-meta" id="statusMeta">Port 8000</div>
+              </div>
+            </div>
+            <button type="button" class="power-btn" id="powerToggleBtn">Stop</button>
+          </div>
+          <div class="error-banner" id="errorBanner" hidden></div>
+        </section>
+
+        <!-- 1. Directory Picker Card -->
+        <section class="card">
+          <div class="section-head">
+            <h2>1. Folder to Share</h2>
+            <button type="button" class="mini-link-btn" id="revealFolderBtn" title="Open folder in Finder / Explorer">Open Folder ↗</button>
+          </div>
+
+          <div class="active-folder-box" id="activeFolderBox">
+            <div class="folder-name" id="activeFolderName">Downloads</div>
+            <div class="folder-path" id="activeFolderPath">~/Downloads</div>
+          </div>
+
+          <div class="folder-btn-row">
+            <button type="button" class="primary-btn" id="chooseFolderNativeBtn">Choose Folder…</button>
+            <button type="button" class="secondary-btn" id="browseFolderModalBtn" title="Browse folders inside Silo">Browse…</button>
+          </div>
+
+          <div class="quick-dirs-wrap">
+            <div class="sub-label">Quick switch:</div>
+            <div class="quick-chips" id="quickDirsRow"></div>
+          </div>
+        </section>
+
+        <!-- 2. Capabilities On/Off Toggles -->
+        <section class="card">
+          <div class="section-head">
+            <h2>2. Capabilities</h2>
+            <span class="apply-pill" id="applyStatePill" hidden>Applying…</span>
+          </div>
+
+          <div class="cap-list">
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Read-Only Protection</strong>
+                <span>Prevent accidental edits or deletes</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capReadOnly" data-cap="readOnly">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Share on Wi-Fi / LAN</strong>
+                <span>Reachable by TVs, phones &amp; tablets on home Wi-Fi</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capAllowLAN" data-cap="allowLan">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Smart TVs (DLNA / UPnP)</strong>
+                <span>Auto-discovered on Sony, LG, Samsung TVs &amp; VLC</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capDLNA" data-cap="dlna">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Music Apps (OpenSubsonic)</strong>
+                <span>Stream to Supersonic, Symfonium, Amperfy, DSub</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capSubsonic" data-cap="subsonic">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Finder / Explorer Drive (WebDAV)</strong>
+                <span>Mount folder as a virtual network drive</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capWebDAV" data-cap="webdav">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Browser <code>.mkv</code> Playback <em class="tool-badge" id="ffmpegBadge"></em></strong>
+                <span>On-the-fly container remuxing for web browsers</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capRemux" data-cap="remux">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Media Tags &amp; Cover Art <em class="tool-badge" id="ffprobeBadge"></em></strong>
+                <span>Extract ID3/FLAC/MP4 duration, artist &amp; artwork</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capProbe" data-cap="probe">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>Guest Drop-Box (<code>/inbox/</code>)</strong>
+                <span>Allow write-only file drops even in Read-Only mode</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capInbox" data-cap="inbox">
+            </label>
+
+            <label class="cap-row">
+              <div class="cap-copy">
+                <strong>S3 Server Endpoint (<code>/s3</code>)</strong>
+                <span>Expose folder to rclone, AWS CLI &amp; S3 tools</span>
+              </div>
+              <input type="checkbox" class="ios-switch" id="capS3API" data-cap="s3Api">
+            </label>
+          </div>
+        </section>
+
+        <!-- 3. Connect Your Devices -->
+        <section class="card">
+          <div class="section-head">
+            <h2>3. Connect Devices &amp; Apps</h2>
+          </div>
+          <div class="endpoints-list" id="endpointsList"></div>
+        </section>
+
+        <!-- 4. Advanced Settings & Logs -->
+        <details class="card details-card" id="advancedDetails">
+          <summary>Advanced Settings &amp; Logs</summary>
+          <div class="adv-body">
+            <div class="field-grid">
+              <label class="field">
+                <span>Server Port</span>
+                <input type="number" id="advPort" min="1" max="65535" value="8000">
+              </label>
+              <label class="field">
+                <span>Cache Sync (sec)</span>
+                <input type="number" id="advSyncSec" min="5" max="86400" value="600">
+              </label>
+            </div>
+            <label class="field">
+              <span>Smart TV Friendly Name (optional)</span>
+              <input type="text" id="advDLNAName" placeholder="e.g. Living Room Silo">
+            </label>
+            <label class="field">
+              <span>Upload / Delete Password (optional API Key)</span>
+              <input type="password" id="advAPIKey" placeholder="Leave blank for none" autocomplete="off">
+            </label>
+            <button type="button" class="secondary-btn full-btn" id="saveAdvancedBtn">Apply Advanced Settings</button>
+
+            <div class="cli-box">
+              <div class="sub-label-row">
+                <span class="sub-label">Equivalent CLI command</span>
+                <button type="button" class="mini-link-btn" id="copyCliBtn">Copy</button>
+              </div>
+              <pre id="cliPreviewText">silo -base="~/Downloads"</pre>
+            </div>
+
+            <div class="logs-box">
+              <div class="sub-label-row">
+                <span class="sub-label">Server output</span>
+                <button type="button" class="mini-link-btn" id="refreshStatusBtn">Refresh</button>
+              </div>
+              <pre class="logs-pre" id="logsPre">Waiting for server logs…</pre>
+            </div>
+          </div>
+        </details>
+      </div>
+    </aside>
+
+    <!-- Embedded Live Silo Workspace -->
+    <main class="workspace-pane">
+      <header class="workspace-bar">
+        <div class="ws-left">
+          <button type="button" class="ws-btn" id="toggleSidebarBtn" title="Show or hide Silo control sidebar">☰ Controls</button>
+          <span class="ws-url-pill" id="workspaceUrlPill">http://127.0.0.1:8000/modern/</span>
+        </div>
+        <div class="ws-right">
+          <label class="style-picker-label">
+            <span>Web UI:</span>
+            <select id="uiStyleSelect" aria-label="Choose bundled Silo Web UI">
+              <option value="/modern/">Modern</option>
+              <option value="/themeforest/">ThemeForest</option>
+              <option value="/codrops/">Codrops</option>
+              <option value="/classic/">Classic</option>
+              <option value="/legacy/">Legacy</option>
+            </select>
+          </label>
+          <button type="button" class="ws-btn" id="reloadFrameBtn" title="Reload embedded Web UI">↻ Reload</button>
+          <button type="button" class="ws-btn" id="openBrowserBtn" title="Open Web UI in external browser tab">Open in Browser ↗</button>
+        </div>
+      </header>
+
+      <div class="workspace-stage">
+        <iframe id="siloWorkspaceFrame" title="Silo Live Web UI" src="about:blank"></iframe>
+        <div class="stopped-overlay" id="stoppedOverlay" hidden>
+          <div class="stopped-card">
+            <div class="stopped-icon">○</div>
+            <h3>Silo Server is Stopped</h3>
+            <p>Your files are currently offline. Start the server to browse and stream your folder.</p>
+            <button type="button" class="primary-btn" id="overlayStartBtn">▶ Start Silo Server</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Built-in Visual Folder Picker Modal -->
+  <div class="modal-backdrop" id="folderModal" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
+      <header class="modal-head">
+        <h3 id="folderModalTitle">Select Folder to Share</h3>
+        <button type="button" class="icon-btn" id="closeFolderModalBtn" aria-label="Close">✕</button>
+      </header>
+
+      <div class="modal-path-bar">
+        <button type="button" class="secondary-btn" id="dirUpBtn" title="Go to parent directory">↑ Up</button>
+        <input type="text" id="dirPathInput" spellcheck="false" aria-label="Directory path">
+        <button type="button" class="secondary-btn" id="dirGoBtn">Go</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-shortcuts" id="modalQuickList"></div>
+        <div class="modal-dir-list" id="modalDirEntries"></div>
+      </div>
+
+      <footer class="modal-foot">
+        <div class="modal-selected-preview" id="modalSelectedPreview"></div>
+        <div class="modal-foot-btns">
+          <button type="button" class="secondary-btn" id="cancelFolderModalBtn">Cancel</button>
+          <button type="button" class="primary-btn" id="confirmFolderModalBtn">Share This Folder</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
