@@ -328,6 +328,10 @@
       axios.get(this.apiHost + '/list/group/?orderby=name').then((res) => {
         this.items = (res.data && res.data["Grouped"]) || []
         this.lastUpdated = (res.headers && res.headers['last-update']) || ''
+        const hashDetail = window.location.hash.slice(1)
+        if (hashDetail.startsWith('/detail/')) {
+          this.get_detail({ target: { dataset: { detailurl: hashDetail } } }).then(() => { this.setOpen() })
+        }
       }).catch((err) => { console.warn(err) })
     },
   
@@ -339,7 +343,12 @@
   
     methods: {
       get_detail: function (event, value) {
-        axios.get(this.apiHost + event.target.dataset.detailurl).then(res => (
+        const detailUrl = event && event.target && event.target.dataset && event.target.dataset.detailurl
+        if (!detailUrl) {
+          return Promise.resolve()
+        }
+        window.location.hash = detailUrl
+        return axios.get(this.apiHost + detailUrl).then(res => (
           this.createDetailItem(res.data))).catch((err) => {
             console.log(err)
           })
