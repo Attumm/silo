@@ -9,15 +9,15 @@
   </div>
 
   <footer class="pager">
-    {{ with .PrevInSection }}
+    {{ with .NextInSection }}
       <a class="pager-card" href="{{ .RelPermalink }}">
-        <span class="pager-dir">← Next in section</span>
+        <span class="pager-dir">← Previous</span>
         <span class="pager-title">{{ .LinkTitle }}</span>
       </a>
     {{ end }}
-    {{ with .NextInSection }}
-      <a class="pager-card pager-prev" href="{{ .RelPermalink }}">
-        <span class="pager-dir">Previous →</span>
+    {{ with .PrevInSection }}
+      <a class="pager-card pager-next" href="{{ .RelPermalink }}">
+        <span class="pager-dir">Next →</span>
         <span class="pager-title">{{ .LinkTitle }}</span>
       </a>
     {{ end }}

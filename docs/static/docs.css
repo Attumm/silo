@@ -546,6 +546,10 @@ blockquote {
   text-decoration: none !important;
 }
 
+.pager-card.pager-next {
+  text-align: right;
+}
+
 .pager-card:hover {
   border-color: var(--accent);
 }
