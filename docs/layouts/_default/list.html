@@ -1,0 +1,16 @@
+{{ define "main" }}
+<article class="prose">
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
+  {{ .Content }}
+  <div class="card-grid">
+    {{ range .Pages.ByWeight }}
+      <a class="usecase-card" href="{{ .RelPermalink }}">
+        {{ with .Params.badge }}<span class="card-badge">{{ . }}</span>{{ end }}
+        <h3>{{ .Title }}</h3>
+        <p>{{ .Description }}</p>
+      </a>
+    {{ end }}
+  </div>
+</article>
+{{ end }}

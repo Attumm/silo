@@ -8,15 +8,15 @@
 
 ## Local Setup & Verification
 
-Prerequisites: **Go 1.24+**, **`ffmpeg`** (for enricher/remux unit tests), **Docker** (for Gate 2 & 3), and **Python 3.10+ / `uv`** (optional, for building Sphinx docs).
+Prerequisites: **Go 1.24+**, **`ffmpeg`** (for enricher/remux unit tests), **Docker** (for Gate 2 & 3), and **Hugo** (optional, for building the Go static documentation site locally).
 
 ```bash
 make hooks             # Enable .githooks/pre-push gate
 make test-go           # Run Go static, -race, zero-syscall Cache, >=80% cov, fuzz, bench & pprof
 make quality-gate      # Run full Gate 1 + Docker conformance + Playwright UI E2E
 make release-dry-run   # Verify all 7 cross-OS binary archives + SHA256SUMS + store manifests
-make docs              # Build Sphinx HTML docs (warnings treated as errors)
-make view-docs         # Preview docs/build/html/index.html locally
+make docs              # Build Hugo HTML docs (--panicOnWarning)
+make view-docs         # Serve Hugo docs locally with live reload
 ```
 
 ## Branches and Pull Requests ("Branch-Level Squash")

@@ -31,7 +31,7 @@ git push -u origin vX.Y.Z-pre-release
 ## 2. Collect Changes
 
 - Squash-merge feature and bugfix PRs into `vX.Y.Z-pre-release` (retargeting any external PRs opened against `master`).
-- Verify `ci.yml`, `release.yml` (7-target dry-run), and `deploy_docs.yml` (`sphinx-build -W`) remain green.
+- Verify `ci.yml`, `release.yml` (7-target dry-run), and `deploy_docs.yml` (`hugo --panicOnWarning`) remain green.
 
 ## 3. Merge Version PR Into `master`
 
@@ -49,7 +49,7 @@ git push -u origin vX.Y.Z-pre-release
    - Click **Publish release**.
 3. Creating `refs/tags/vX.Y.Z` automatically runs:
    - **`release.yml`**: Verifies `v$(cat VERSION) == vX.Y.Z`, runs Gate 1, builds all 7 OS/arch archives (`darwin/arm64`, `darwin/amd64`, `linux/amd64`, `linux/arm64`, `linux/armv7`, `windows/amd64`, `windows/arm64`) + `SHA256SUMS`, signs SLSA build provenance attestations, uploads all assets to the GitHub Release, pushes multi-arch `ghcr.io/attumm/silo` (`:latest` & `:ffmpeg`), and updates Homebrew/Scoop/Docker Hub if optional tokens are configured.
-   - **`deploy_docs.yml`**: Rebuilds and deploys Sphinx documentation stamped with `vX.Y.Z` to **GitHub Pages** (`https://attumm.github.io/silo/`).
+   - **`deploy_docs.yml`**: Rebuilds and deploys the Hugo use-case documentation site stamped with `vX.Y.Z` to **GitHub Pages** (`https://attumm.github.io/silo/`).
 4. Leave `vX.Y.Z-pre-release` on GitHub permanently for version history.
 
 ## 5. One-Time GitHub Repository Settings

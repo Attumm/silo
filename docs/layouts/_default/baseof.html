@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ if .IsHome }}{{ .Site.Title }} — Use Cases & Guides{{ else }}{{ .Title }} · {{ .Site.Title }}{{ end }}</title>
+  <meta name="description" content="{{ with .Description }}{{ . }}{{ else }}{{ .Site.Params.tagline }}{{ end }}">
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("silo-docs-theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="{{ "docs.css" | relURL }}">
+</head>
+<body data-search-index="{{ "index.json" | relURL }}">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button class="mobile-menu-btn" id="mobileMenuBtn" type="button" aria-label="Toggle navigation">☰</button>
+        <a class="brand" href="{{ "" | relURL }}">
+          <span class="brand-mark">silo</span>
+          <span class="version-pill">v{{ or (getenv "HUGO_SILO_VERSION") .Site.Params.version }}</span>
+        </a>
+      </div>
+
+      <div class="topbar-center">
+        <button class="search-trigger" id="searchTrigger" type="button">
+          <span>Search use cases, apps &amp; flags…</span>
+          <kbd>⌘K</kbd>
+        </button>
+      </div>
+
+      <div class="topbar-right">
+        <button class="icon-btn" id="themeToggle" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">◐</button>
+        <a class="gh-link" href="{{ .Site.Params.github }}" target="_blank" rel="noopener">GitHub ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
+      <nav class="nav-tree">
+        <div class="nav-group">
+          <div class="nav-heading">Start Here</div>
+          <a class="nav-link{{ if .IsHome }} active{{ end }}" href="{{ "" | relURL }}">Overview &amp; Command Builder</a>
+          {{ range where .Site.RegularPages "Section" "getting-started" }}
+            <a class="nav-link{{ if eq $.RelPermalink .RelPermalink }} active{{ end }}" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+          {{ end }}
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-heading">Use Cases &amp; Recipes</div>
+          {{ range (where .Site.RegularPages "Section" "use-cases").ByWeight }}
+            <a class="nav-link{{ if eq $.RelPermalink .RelPermalink }} active{{ end }}" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+          {{ end }}
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-heading">Flags, Query &amp; UI Reference</div>
+          {{ range (where .Site.RegularPages "Section" "reference").ByWeight }}
+            <a class="nav-link{{ if eq $.RelPermalink .RelPermalink }} active{{ end }}" href="{{ .RelPermalink }}">{{ .LinkTitle }}</a>
+          {{ end }}
+        </div>
+      </nav>
+    </aside>
+
+    <main class="content">
+      {{ block "main" . }}{{ end }}
+    </main>
+
+    {{ block "toc" . }}{{ end }}
+  </div>
+
+  <div class="search-backdrop" id="searchModal" hidden>
+    <div class="search-dialog" role="dialog" aria-modal="true" aria-label="Search documentation">
+      <div class="search-input-row">
+        <input type="search" id="searchInput" placeholder="Search apps (VLC, Finder, KOReader, Smart TV), flags (-dlna, -inbox), or recipes…" autocomplete="off">
+        <button type="button" class="esc-btn" id="searchClose">ESC</button>
+      </div>
+      <div class="search-results" id="searchResults"></div>
+    </div>
+  </div>
+
+  <script src="{{ "docs.js" | relURL }}" defer></script>
+</body>
+</html>
