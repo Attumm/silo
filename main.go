@@ -105,11 +105,24 @@ func newRouter() *http.ServeMux {
 	return mux
 }
 
+// defaultDesktop can be set to "true" at link time (-ldflags="-X main.defaultDesktop=true")
+// so packaged Desktop app bundles launch the GUI wrapper automatically on double-click.
+var defaultDesktop string
+
 func main() {
 	showVersion := flag.Bool("version", false, "Print silo version and exit")
+	desktopMode := flag.Bool("desktop", defaultDesktop == "true", "Launch Silo Desktop GUI wrapper & control panel")
 	SETTINGS.Parse()
 	if *showVersion {
 		fmt.Println(VersionBanner())
+		return
+	}
+	if *desktopMode {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if err := runDesktopApp(ctx); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	if SETTINGS.Get("enrich") == "true" {
