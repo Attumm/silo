@@ -35,7 +35,180 @@
     pre.appendChild(btn);
   });
 
-  // 4. Interactive Use-Case CLI Command Builder (Home Page)
+  // 4. OS & CPU Auto-Detected One-Click GitHub Binary Downloader
+  var dlBox = document.getElementById("osDownloadBox");
+  if (dlBox) {
+    var repo = dlBox.getAttribute("data-repo") || "Attumm/silo";
+    var badgeEl = document.getElementById("osDetectedBadge");
+    var primaryBtn = document.getElementById("osDownloadBtn");
+    var labelEl = document.getElementById("osDownloadLabel");
+    var subEl = document.getElementById("osDownloadSub");
+    var platRow = document.getElementById("osPlatformLinks");
+
+    var platforms = [
+      { id: "darwin_arm64",  label: "macOS (Apple Silicon)", short: "macOS Apple Silicon", ext: "tar.gz" },
+      { id: "darwin_amd64",  label: "macOS (Intel)",         short: "macOS Intel",         ext: "tar.gz" },
+      { id: "linux_amd64",   label: "Linux (x86_64)",        short: "Linux x86_64",        ext: "tar.gz" },
+      { id: "linux_arm64",   label: "Linux (ARM64 / Pi)",    short: "Linux ARM64",         ext: "tar.gz" },
+      { id: "linux_armv7",   label: "Linux (ARMv7)",         short: "Linux ARMv7",         ext: "tar.gz" },
+      { id: "windows_amd64", label: "Windows (64-bit)",      short: "Windows x64 (.zip)",  ext: "zip" },
+      { id: "windows_arm64", label: "Windows (ARM64)",       short: "Windows ARM64 (.zip)",ext: "zip" }
+    ];
+
+    function findPlatform(id) {
+      for (var i = 0; i < platforms.length; i++) {
+        if (platforms[i].id === id) return platforms[i];
+      }
+      return platforms[0];
+    }
+
+    function isIntelMacGPU() {
+      try {
+        var canvas = document.createElement("canvas");
+        var gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+        if (!gl) return false;
+        var dbg = gl.getExtension("WEBGL_debug_renderer_info");
+        if (!dbg) return false;
+        var renderer = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "");
+        if (/Intel|AMD|Radeon/i.test(renderer) && !/Apple M/i.test(renderer)) {
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    function detectPlatformSync() {
+      var ua = String(navigator.userAgent || "");
+      var plat = String((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "");
+      var combined = (plat + " " + ua).toLowerCase();
+
+      if (combined.indexOf("win") !== -1) {
+        if (/arm64|aarch64|woa/i.test(combined)) return "windows_arm64";
+        return "windows_amd64";
+      }
+      if (combined.indexOf("mac") !== -1 && !(navigator.maxTouchPoints > 1 && /ipad|mobile/i.test(ua))) {
+        return isIntelMacGPU() ? "darwin_amd64" : "darwin_arm64";
+      }
+      if (combined.indexOf("linux") !== -1 || combined.indexOf("x11") !== -1) {
+        if (/aarch64|arm64/i.test(combined)) return "linux_arm64";
+        if (/armv7|armhf/i.test(combined)) return "linux_armv7";
+        return "linux_amd64";
+      }
+      return "darwin_arm64";
+    }
+
+    var currentTargetId = detectPlatformSync();
+    var releaseState = {
+      tag: "nightly",
+      ver: "nightly",
+      assetsByName: {}
+    };
+
+    function assetUrlFor(p) {
+      var fname = "silo_" + releaseState.ver + "_" + p.id + "." + p.ext;
+      if (releaseState.assetsByName[fname]) {
+        return releaseState.assetsByName[fname];
+      }
+      return "https://github.com/" + repo + "/releases/download/" + releaseState.tag + "/" + fname;
+    }
+
+    function checksumUrl() {
+      if (releaseState.assetsByName["SHA256SUMS"]) {
+        return releaseState.assetsByName["SHA256SUMS"];
+      }
+      return "https://github.com/" + repo + "/releases/download/" + releaseState.tag + "/SHA256SUMS";
+    }
+
+    function renderDownloader() {
+      var active = findPlatform(currentTargetId);
+      var fname = "silo_" + releaseState.ver + "_" + active.id + "." + active.ext;
+      var url = assetUrlFor(active);
+      var tagBadge = releaseState.tag === "nightly" ? "latest master build" : releaseState.tag;
+
+      if (badgeEl) badgeEl.textContent = "Detected OS: " + active.label + " · " + tagBadge;
+      if (primaryBtn) primaryBtn.href = url;
+      if (labelEl) labelEl.textContent = "Download for " + active.label;
+      if (subEl) subEl.textContent = fname + " · Static Binary";
+
+      if (platRow) {
+        var html = '<span class="dl-plat-label">All builds:</span>';
+        platforms.forEach(function (p) {
+          var cls = "dl-plat-pill" + (p.id === active.id ? " detected" : "");
+          html += '<a class="' + cls + '" href="' + assetUrlFor(p) + '">' + p.short + "</a>";
+        });
+        html += '<a class="dl-plat-pill" href="' + checksumUrl() + '">SHA256SUMS</a>';
+        platRow.innerHTML = html;
+      }
+    }
+
+    renderDownloader();
+
+    // Refine architecture via Chromium User-Agent Client Hints when available
+    if (navigator.userAgentData && typeof navigator.userAgentData.getHighEntropyValues === "function") {
+      navigator.userAgentData.getHighEntropyValues(["platform", "architecture"]).then(function (vals) {
+        var p = String(vals.platform || "").toLowerCase();
+        var arch = String(vals.architecture || "").toLowerCase();
+        if (p.indexOf("mac") !== -1) {
+          currentTargetId = arch.indexOf("x86") !== -1 ? "darwin_amd64" : "darwin_arm64";
+        } else if (p.indexOf("win") !== -1) {
+          currentTargetId = arch.indexOf("arm") !== -1 ? "windows_arm64" : "windows_amd64";
+        } else if (p.indexOf("linux") !== -1) {
+          currentTargetId = arch.indexOf("arm") !== -1 ? "linux_arm64" : "linux_amd64";
+        }
+        renderDownloader();
+      }).catch(function () {});
+    }
+
+    // Resolve newest published GitHub Release (prefers official v* release, falls back to rolling nightly)
+    function applyReleasesList(list) {
+      if (!Array.isArray(list) || !list.length) return;
+      var chosen = null;
+      for (var i = 0; i < list.length; i++) {
+        if (!list[i].draft && !list[i].prerelease && list[i].assets && list[i].assets.length) {
+          chosen = list[i];
+          break;
+        }
+      }
+      if (!chosen) {
+        for (var j = 0; j < list.length; j++) {
+          if (!list[j].draft && list[j].assets && list[j].assets.length) {
+            chosen = list[j];
+            break;
+          }
+        }
+      }
+      if (!chosen) return;
+      var tag = String(chosen.tag_name || "nightly");
+      var ver = tag.indexOf("v") === 0 ? tag.slice(1) : tag;
+      var map = {};
+      (chosen.assets || []).forEach(function (a) {
+        if (a && a.name && a.browser_download_url) {
+          map[a.name] = a.browser_download_url;
+        }
+      });
+      releaseState = { tag: tag, ver: ver, assetsByName: map };
+      renderDownloader();
+    }
+
+    var cacheKey = "silo-gh-releases-v1";
+    var cached = null;
+    try { cached = sessionStorage.getItem(cacheKey); } catch (e) {}
+    if (cached) {
+      try { applyReleasesList(JSON.parse(cached)); } catch (e) {}
+    } else {
+      fetch("https://api.github.com/repos/" + repo + "/releases?per_page=5")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          if (Array.isArray(data) && data.length) {
+            try { sessionStorage.setItem(cacheKey, JSON.stringify(data)); } catch (e) {}
+            applyReleasesList(data);
+          }
+        })
+        .catch(function () {});
+    }
+  }
+
+  // 5. Interactive Use-Case CLI Command Builder (Home Page)
   var builderCmd = document.getElementById("builderCmd");
   var builderFolder = document.getElementById("builderFolder");
   var builderEndpoints = document.getElementById("builderEndpoints");
@@ -87,7 +260,7 @@
     renderBuilder();
   }
 
-  // 5. Instant Client-Side Search (Cmd+K / Ctrl+K / /)
+  // 6. Instant Client-Side Search (Cmd+K / Ctrl+K / /)
   var modal = document.getElementById("searchModal");
   var trigger = document.getElementById("searchTrigger");
   var closeBtn = document.getElementById("searchClose");

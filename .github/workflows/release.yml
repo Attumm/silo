@@ -2,6 +2,9 @@ name: Build and Release Binaries
 
 on:
   push:
+    branches:
+      - master
+      - main
     tags:
       - "v*"
   pull_request:
@@ -43,6 +46,8 @@ jobs:
               exit 1
             fi
             REL_VER="$TAG_VER"
+          elif [[ "${GITHUB_REF}" == "refs/heads/master" || "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            REL_VER="nightly"
           else
             REL_VER="${FILE_VER}-pre"
           fi
@@ -106,6 +111,45 @@ jobs:
             gh release create "$TAG" --repo "$REPO" --title "$TAG" --generate-notes
           fi
           gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
+
+  publish-nightly-release:
+    name: "Publish Rolling Master Artifacts (nightly GitHub Pre-Release)"
+    needs: [build-binaries]
+    if: >-
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-release-assets
+          path: release-assets
+
+      - name: Upsert rolling nightly GitHub Pre-Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          ls -lh release-assets/
+          if ! gh release view nightly --repo "$REPO" >/dev/null 2>&1; then
+            gh release create nightly release-assets/* \
+              --repo "$REPO" \
+              --target "$SHA" \
+              --title "Latest Automated Build (master)" \
+              --notes "Automated multi-OS static binaries cross-compiled from \`master\` (\`${SHA:0:7}\`)." \
+              --prerelease
+          else
+            gh release upload nightly release-assets/* --repo "$REPO" --clobber
+            gh release edit nightly \
+              --repo "$REPO" \
+              --title "Latest Automated Build (master)" \
+              --notes "Automated multi-OS static binaries cross-compiled from \`master\` (\`${SHA:0:7}\`)." \
+              --prerelease
+          fi
 
   publish-containers:
     name: "Publish Multi-Arch Containers (GHCR & Optional Docker Hub)"

@@ -271,6 +271,137 @@ code, pre {
   border: 1px solid var(--border);
 }
 
+.download-box {
+  background: linear-gradient(145deg, var(--bg-card), var(--bg-elev));
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin-bottom: 20px;
+}
+
+.dl-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.dl-meta {
+  flex: 1 1 300px;
+}
+
+.dl-detected {
+  display: inline-block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 3px 9px;
+  border-radius: 999px;
+  margin-bottom: 8px;
+}
+
+.dl-meta h2 {
+  margin: 0 0 4px;
+  font-size: 1.18rem;
+}
+
+.dl-meta p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.dl-cta-wrap {
+  flex: 0 0 auto;
+}
+
+.dl-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 20px;
+  border-radius: 11px;
+  background: var(--accent-strong);
+  color: #ffffff !important;
+  text-decoration: none !important;
+  box-shadow: 0 8px 24px rgba(14, 165, 233, 0.25);
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.dl-primary-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.07);
+}
+
+.dl-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.dl-btn-copy {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.dl-btn-copy strong {
+  font-size: 0.97rem;
+  font-weight: 700;
+}
+
+.dl-btn-copy small {
+  font-size: 0.76rem;
+  opacity: 0.88;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin-top: 2px;
+}
+
+.dl-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
+}
+
+.dl-plat-label {
+  color: var(--muted);
+  font-weight: 600;
+  margin-right: 4px;
+}
+
+.dl-plat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted) !important;
+  text-decoration: none !important;
+  font-weight: 500;
+  transition: border-color 0.14s ease, color 0.14s ease;
+}
+
+.dl-plat-pill:hover {
+  border-color: var(--accent);
+  color: var(--text) !important;
+}
+
+.dl-plat-pill.detected {
+  border-color: var(--accent);
+  color: var(--accent) !important;
+  background: var(--accent-soft);
+}
+
 .builder-box {
   background: var(--bg-card);
   border: 1px solid var(--border);
