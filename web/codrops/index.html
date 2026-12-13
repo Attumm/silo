@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SILO // ARCHIVE INDEX</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-grain" aria-hidden="true"></div>
+
+  <!-- Top Utility Bar -->
+  <header class="topbar">
+    <div class="topbar__left">
+      <button type="button" class="brand" id="brand-home" title="Return to root">
+        <span class="brand__dot" aria-hidden="true"></span>
+        <span class="brand__name">SILO</span>
+        <span class="brand__tag">// CODROPS.EXP</span>
+      </button>
+      <div class="telemetry" id="telemetry" aria-live="polite">
+        <span class="telemetry__item">STATUS: <strong id="health-status">SYNCING</strong></span>
+        <span class="telemetry__sep">/</span>
+        <span class="telemetry__item">ITEMS: <strong id="health-items">—</strong></span>
+        <span class="telemetry__sep">/</span>
+        <span class="telemetry__item" id="health-mode">MODE: <strong>—</strong></span>
+      </div>
+    </div>
+
+    <div class="topbar__right">
+      <button type="button" class="btn btn--accent" id="open-upload-btn" hidden>
+        <span class="btn__dot" aria-hidden="true">+</span>
+        <span>INGEST</span>
+      </button>
+      <a href="/themeforest/" class="switch-link">ThemeForest UI →</a>
+    </div>
+  </header>
+
+  <!-- Editorial Hero & Controls -->
+  <main class="stage">
+    <section class="hero">
+      <div class="hero__meta">
+        <span class="mono-label">01 / REPOSITORY</span>
+        <nav class="breadcrumbs" id="breadcrumbs" aria-label="Folder navigation">
+          <!-- Populated by JS -->
+        </nav>
+      </div>
+      <div class="hero__headline-row">
+        <h1 class="hero__title" id="hero-title">ROOT ARCHIVE</h1>
+        <p class="hero__count" id="result-count">000</p>
+      </div>
+    </section>
+
+    <!-- Sticky Control Ribbon -->
+    <section class="controls" aria-label="Filter and view controls">
+      <div class="controls__search">
+        <label for="search-input" class="sr-only">Search files</label>
+        <span class="controls__prefix" aria-hidden="true">/</span>
+        <input
+          type="search"
+          id="search-input"
+          class="search-input"
+          placeholder="FILTER INDEX..."
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+
+      <div class="controls__pills" role="tablist" aria-label="Media type filter">
+        <button type="button" class="pill is-active" data-type="all" role="tab" aria-selected="true">ALL</button>
+        <button type="button" class="pill" data-type="image" role="tab" aria-selected="false">IMG</button>
+        <button type="button" class="pill" data-type="video" role="tab" aria-selected="false">VID</button>
+        <button type="button" class="pill" data-type="audio" role="tab" aria-selected="false">AUD</button>
+        <button type="button" class="pill" data-type="document" role="tab" aria-selected="false">DOC</button>
+      </div>
+
+      <div class="controls__right">
+        <label for="sort-select" class="sr-only">Sort order</label>
+        <select id="sort-select" class="select-control">
+          <option value="name">NAME ↑</option>
+          <option value="-name">NAME ↓</option>
+          <option value="-date">DATE ↓</option>
+          <option value="date">DATE ↑</option>
+          <option value="-size">SIZE ↓</option>
+          <option value="size">SIZE ↑</option>
+        </select>
+
+        <div class="view-toggle" role="group" aria-label="View mode">
+          <button type="button" class="view-btn is-active" data-view="index" title="Editorial Index">INDEX</button>
+          <button type="button" class="view-btn" data-view="gallery" title="Editorial Gallery">GALLERY</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Content Viewport -->
+    <section class="viewport" id="viewport" aria-live="polite">
+      <div class="state-banner" id="state-banner" hidden></div>
+      <div class="index-list" id="index-list" data-view="index"></div>
+      <div class="gallery-grid" id="gallery-grid" data-view="gallery" hidden></div>
+    </section>
+  </main>
+
+  <!-- Floating Hover-Reveal Preview (Index Mode) -->
+  <div class="hover-reveal" id="hover-reveal" aria-hidden="true">
+    <div class="hover-reveal__inner">
+      <img class="hover-reveal__img" id="hover-reveal-img" alt="" />
+      <div class="hover-reveal__meta" id="hover-reveal-meta"></div>
+    </div>
+  </div>
+
+  <!-- Upload Drawer -->
+  <aside class="drawer" id="upload-drawer" aria-hidden="true" hidden>
+    <div class="drawer__backdrop" id="drawer-backdrop"></div>
+    <div class="drawer__panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <header class="drawer__header">
+        <div>
+          <span class="mono-label">INGESTION PIPELINE</span>
+          <h2 class="drawer__title" id="drawer-title">UPLOAD TO SILO</h2>
+        </div>
+        <button type="button" class="icon-btn" id="close-upload-btn" aria-label="Close upload drawer">✕</button>
+      </header>
+
+      <div class="drawer__body">
+        <div class="drawer__target">
+          <span class="mono-label">TARGET PATH</span>
+          <code id="upload-target-path">/</code>
+        </div>
+
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop files here or click to browse">
+          <input type="file" id="file-input" multiple hidden />
+          <div class="dropzone__content">
+            <span class="dropzone__glyph" aria-hidden="true">↓</span>
+            <p class="dropzone__lead">DROP ARTIFACTS HERE</p>
+            <p class="dropzone__sub">OR CLICK TO SELECT FROM DISK</p>
+          </div>
+        </div>
+
+        <ul class="upload-queue" id="upload-queue"></ul>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Fullscreen Theatrical Preview Modal -->
+  <dialog class="theater" id="theater-modal" aria-labelledby="theater-title">
+    <div class="theater__shell">
+      <header class="theater__header">
+        <div class="theater__identity">
+          <span class="theater__type" id="theater-type">FILE</span>
+          <h2 class="theater__title" id="theater-title">—</h2>
+        </div>
+        <div class="theater__actions">
+          <a class="btn btn--ghost" id="theater-download" href="#" download>DOWNLOAD ↓</a>
+          <button type="button" class="btn btn--danger" id="theater-delete" hidden>DELETE ✕</button>
+          <button type="button" class="icon-btn" id="theater-close" aria-label="Close preview">✕</button>
+        </div>
+      </header>
+
+      <div class="theater__stage" id="theater-stage">
+        <!-- Media injected dynamically -->
+      </div>
+
+      <footer class="theater__footer">
+        <div class="theater__meta" id="theater-meta"></div>
+        <div class="theater__nav">
+          <button type="button" class="btn btn--ghost" id="theater-prev">← PREV</button>
+          <button type="button" class="btn btn--ghost" id="theater-next">NEXT →</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <!-- Toast Notifications -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

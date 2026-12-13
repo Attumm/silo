@@ -1,0 +1,215 @@
+services:
+  fixture-init:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.silo
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+        mkdir -p /files/Music/Electro/DaftPunk/Discovery /files/Movies/SciFi /files/Docs
+
+        # Generate a 64x64 JPEG cover image to embed ONLY inside MP3 ID3v2 APIC (removed from disk after!)
+        ffmpeg -y -loglevel error -f lavfi -i color=c=orange:s=64x64 -frames:v 1 /tmp/cover.jpg
+
+        # Track 2: FLAC with Vorbis tags (4s)
+        ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=440:duration=4" \
+          -metadata TITLE="Aerodynamic" \
+          -metadata ARTIST="Daft Punk" \
+          -metadata ALBUM="Discovery" \
+          -metadata TRACKNUMBER="2" \
+          -metadata DISCNUMBER="1" \
+          -metadata DATE="2001" \
+          -metadata GENRE="Electronic" \
+          /files/Music/Electro/DaftPunk/Discovery/02_Aerodynamic.flac
+
+        # Track 3: MP3 titled "Zebra Song" so alphabetical title sort would put it LAST after "Veridis Quo",
+        # proving (Disc, Track) sorting puts Track 3 before Track 11!
+        ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=554:duration=4" \
+          -c:a libmp3lame -b:a 128k -id3v2_version 3 \
+          -metadata title="Zebra Song" \
+          -metadata artist="Daft Punk" \
+          -metadata album="Discovery" \
+          -metadata track="3/14" \
+          -metadata disc="1/1" \
+          -metadata date="2001" \
+          -metadata genre="Electronic" \
+          /files/Music/Electro/DaftPunk/Discovery/03_Arthur.mp3
+
+        # Track 11: MP3 with embedded JPEG APIC cover art (5s)
+        ffmpeg -y -loglevel error -f lavfi -i "sine=frequency=660:duration=5" -i /tmp/cover.jpg \
+          -map 0:a -map 1:v -c:a libmp3lame -b:a 128k -c:v copy -id3v2_version 3 \
+          -disposition:v:0 attached_pic \
+          -metadata title="Veridis Quo" \
+          -metadata artist="Daft Punk" \
+          -metadata album="Discovery" \
+          -metadata track="11/14" \
+          -metadata disc="1/1" \
+          -metadata date="2001" \
+          -metadata genre="Electronic" \
+          /files/Music/Electro/DaftPunk/Discovery/11_VeridisQuo.mp3
+
+        # 1280x720 5s H.264/AAC MP4 (faststart) + non-faststart MP4 (moov at EOF) + MKV + paired .srt subtitles
+        ffmpeg -y -loglevel error \
+          -f lavfi -i "testsrc=duration=5:size=1280x720:rate=24" \
+          -f lavfi -i "sine=frequency=440:duration=5" \
+          -c:v libx264 -pix_fmt yuv420p -profile:v main -c:a aac -movflags +faststart -shortest \
+          /files/Movies/SciFi/clip.mp4
+
+        ffmpeg -y -loglevel error \
+          -f lavfi -i "testsrc=duration=3:size=640x360:rate=24" \
+          -f lavfi -i "sine=frequency=520:duration=3" \
+          -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest \
+          /files/Movies/SciFi/nonfaststart.mp4
+
+        cp /files/Movies/SciFi/clip.mp4 /tmp/src.mp4
+        ffmpeg -y -loglevel error -i /tmp/src.mp4 -c copy /files/Movies/SciFi/episode.mkv
+
+        # Open-codec VP8/Vorbis 1280x720 WebM so headless open-source Chromium (which excludes proprietary H.264)
+        # decodes real 1280x720 video frames + WebVTT subtitles inside Playwright E2E!
+        ffmpeg -y -loglevel error \
+          -f lavfi -i "testsrc=duration=3:size=1280x720:rate=24" \
+          -f lavfi -i "sine=frequency=440:duration=3" \
+          -c:v libvpx -b:v 400k -c:a libvorbis -shortest \
+          /files/Movies/SciFi/preview.webm
+
+        printf "1\n00:00:01,000 --> 00:00:02,500\nHello Smart TV!\n" > /files/Movies/SciFi/clip.srt
+        cp /files/Movies/SciFi/clip.srt /files/Movies/SciFi/episode.srt
+        cp /files/Movies/SciFi/clip.srt /files/Movies/SciFi/preview.srt
+
+        # Unicode + literal '%' + '+' + spaces filename to stress URL escaping across Web UIs, WebDAV, and S3
+        printf "special-char-fixture" > "/files/Docs/東京 100% + bonus.txt"
+
+        chmod -R 777 /files
+    volumes:
+      - media_fixtures:/files
+
+  s3-upstream:
+    image: chrislusf/seaweedfs:latest
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        cat > /tmp/s3.json << 'EOF'
+        {
+          "identities": [
+            {
+              "name": "silo-test-admin",
+              "credentials": [
+                {
+                  "accessKey": "minioadmin",
+                  "secretKey": "minio-secret-password"
+                }
+              ],
+              "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+            }
+          ]
+        }
+        EOF
+        exec weed server -dir=/data -s3 -s3.port=9000 -s3.config=/tmp/s3.json
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 25
+
+  s3-seed:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.tester
+    depends_on:
+      s3-upstream:
+        condition: service_healthy
+    entrypoint: ["python3", "-c"]
+    command:
+      - |
+        import time, boto3
+        from botocore.config import Config
+        s3 = boto3.client(
+            "s3",
+            endpoint_url="http://s3-upstream:9000",
+            aws_access_key_id="minioadmin",
+            aws_secret_access_key="minio-secret-password",
+            region_name="us-east-1",
+            config=Config(s3={"addressing_style": "path"}),
+        )
+        for attempt in range(15):
+            try:
+                s3.create_bucket(Bucket="silotest")
+                break
+            except Exception:
+                if attempt == 14:
+                    raise
+                time.sleep(1)
+        s3.put_object(Bucket="silotest", Key="lib/Folder + One/東京 + A&B (2026).txt", Body=b"minio-sigv4-special-payload")
+        s3.put_object(Bucket="silotest", Key="lib/Folder + One/東京 + A&B (2026).txt.meta.json", Body=b'{"Title":"MinIO Special Key"}')
+        s3.put_object(Bucket="silotest", Key="lib/Folder + One/東京 + A&B (2026).txt.cover.jpg", Body=b"\xff\xd8\xff\xd9")
+
+  silo:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.silo
+    depends_on:
+      fixture-init:
+        condition: service_completed_successfully
+    command:
+      - "-base=/files"
+      - "-host=0.0.0.0:8000"
+      - "-apikey=silo-gate-secret"
+      - "-probe=true"
+      - "-remux=true"
+      - "-dlna=true"
+      - "-dlna-name=Silo Docker TV"
+      - "-subsonic=true"
+      - "-webdav=true"
+      - "-s3-api=true"
+    volumes:
+      - media_fixtures:/files
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8000/health | grep -q '\"status\":\"ok\"' && ! wget -qO- http://127.0.0.1:8000/health | grep -q '\"items\":0'"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  silo-s3:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.silo
+    depends_on:
+      s3-seed:
+        condition: service_completed_successfully
+    command:
+      - "-backend=s3"
+      - "-s3-endpoint=http://s3-upstream:9000"
+      - "-s3-bucket=silotest"
+      - "-s3-region=us-east-1"
+      - "-s3-access-key=minioadmin"
+      - "-s3-secret-key=minio-secret-password"
+      - "-s3-prefix=lib"
+      - "-s3-cache-dir=/tmp/silo-l2"
+      - "-s3-cache-max-mb=16"
+      - "-host=0.0.0.0:8001"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8001/health | grep -q '\"status\":\"ok\"' && ! wget -qO- http://127.0.0.1:8001/health | grep -q '\"items\":0'"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  tester:
+    build:
+      context: .
+      dockerfile: docker-test/Dockerfile.tester
+    ipc: host
+    environment:
+      SILO_URL: "http://silo:8000"
+      SILO_S3_URL: "http://silo-s3:8001"
+      SILO_APIKEY: "silo-gate-secret"
+    depends_on:
+      silo:
+        condition: service_healthy
+      silo-s3:
+        condition: service_healthy
+    command: ["python3", "/suite/conformance.py"]
+
+volumes:
+  media_fixtures:

@@ -1,0 +1,33 @@
+name: Quality Gate
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+permissions:
+  contents: read
+
+jobs:
+  go-gate:
+    name: "Gate 1: Go Static, Race, Zero-Syscall Cache, >=80% Coverage, Fuzz & Bench/Pprof"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+      - name: Install ffmpeg for enricher & remux unit tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Run Gate 1 (gofmt, 0-dep go.mod, cross-OS vet, race, zero-syscall Cache, >=80% cov, fuzz, bench/pprof)
+        run: SKIP_DOCKER=1 FUZZ_SECONDS=5s ./scripts/quality-gate.sh
+
+  protocol-and-browser-gate:
+    name: "Gates 2 & 3: Docker Conformance (DLNA, go-subsonic, litmus, SeaweedFS S3) & Playwright E2E"
+    runs-on: ubuntu-latest
+    needs: go-gate
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run Multi-Container Protocol & Headless Chromium Playwright Gate
+        run: make test-docker

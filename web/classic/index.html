@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Silo — File Storage</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">■</span>
+      <h1>Silo</h1>
+      <span id="status-badge" class="badge">Loading…</span>
+    </div>
+    <div class="controls">
+      <input id="search" type="search" placeholder="Search files…" autocomplete="off" />
+      <select id="sort" aria-label="Sort files">
+        <option value="name">Name (A–Z)</option>
+        <option value="-name">Name (Z–A)</option>
+        <option value="date">Newest first</option>
+        <option value="-date">Oldest first</option>
+        <option value="-size">Largest first</option>
+        <option value="size">Smallest first</option>
+      </select>
+      <button id="view-toggle" class="btn" title="Toggle Grid/List view">Grid</button>
+      <button id="theme-toggle" class="btn" title="Toggle Dark/Light theme">Theme</button>
+      <a href="/" class="btn">All UIs</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="toolbar">
+      <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"></nav>
+      <div class="filters" role="group" aria-label="Media type filter">
+        <button class="pill active" data-type="all">All</button>
+        <button class="pill" data-type="image">Images</button>
+        <button class="pill" data-type="video">Video</button>
+        <button class="pill" data-type="audio">Audio</button>
+        <button class="pill" data-type="document">Docs</button>
+      </div>
+    </section>
+
+    <section id="upload-zone" class="upload-zone" hidden>
+      <input id="file-input" type="file" multiple hidden />
+      <p>Drag &amp; drop files here or <button id="upload-btn" class="link-btn" type="button">browse</button> to upload to <strong id="upload-target">/</strong></p>
+      <div id="upload-progress" class="progress" hidden><div id="upload-bar" class="progress-bar"></div></div>
+    </section>
+
+    <section id="file-list" class="grid" aria-live="polite"></section>
+    <p id="empty-state" class="empty" hidden>No files match your filter.</p>
+  </main>
+
+  <dialog id="preview-dialog" class="preview-dialog">
+    <div class="dialog-header">
+      <h2 id="preview-title"></h2>
+      <div class="dialog-actions">
+        <a id="preview-download" class="btn" download>Download</a>
+        <button id="preview-delete" class="btn danger" hidden>Delete</button>
+        <button id="preview-close" class="btn" aria-label="Close">✕</button>
+      </div>
+    </div>
+    <div id="preview-body" class="dialog-body"></div>
+    <div id="preview-meta" class="dialog-meta"></div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,76 +1,88 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"io/ioutil"
 	"log"
-	"path/filepath"
+	"reflect"
+	"strings"
 	"time"
 )
 
-func syncFiles(path string) {
-	var start time.Time
-	var updateCache bool
-	for {
-		start = time.Now()
-		fileChan := make(chan *File, 100)
-		go DirWalk(path, fileChan, true)
-		items := make(map[string]*File)
+func syncFiles(ctx context.Context) {
+	interval := time.Duration(SETTINGS.GetInt("sync")) * time.Second
+	if interval <= 0 {
+		interval = 600 * time.Second
+	}
 
-		updateCache = false
-		for file := range fileChan {
-			filePath := file.relativePath()
-			cachedFile, found := Cache.Get(filePath)
-			if !found || cachedFile.ModDate != file.ModDate {
-				updateCache = true
-				file.SetContentType()
-				items[filePath] = file
-			} else {
-				items[filePath] = cachedFile
-			}
+	syncOnce(ctx)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			syncOnce(ctx)
 		}
-		if updateCache || len(items) != Cache.Length() {
-			fmt.Println("update items", updateCache, len(items), Cache.Length())
-			Cache.Update(items)
-		}
-		fmt.Println("ingestion took:", time.Now().Sub(start))
-		time.Sleep(time.Second * time.Duration(SETTINGS.GetInt("sync")))
 	}
 }
 
-func DirWalk(path string, fileChan chan *File, toplevel bool) {
-
-	var absPath string
-	if filepath.IsAbs(path) {
-		absPath = path
-	} else {
-		var err error
-		absPath, err = filepath.Abs(path)
-		if err != nil {
-			log.Fatal(err)
+func syncOnce(ctx context.Context) {
+	start := time.Now()
+	if ActiveStorage == nil {
+		ActiveStorage = initStorage()
+	}
+	if SETTINGS.Get("probe") == "true" && strings.EqualFold(SETTINGS.Get("backend"), "local") {
+		if n, err := enrichLocalArchive(ctx, SETTINGS.Get("base")); err == nil && n > 0 {
+			fmt.Printf("enriched %d media sidecar(s)\n", n)
 		}
 	}
-	files, err := ioutil.ReadDir(absPath)
+
+	fileChan, err := ActiveStorage.Walk(ctx)
 	if err != nil {
-		log.Fatal(err)
+		log.Printf("sync: walk error: %v", err)
+		return
 	}
-	basePath := SETTINGS.Get("base")
 
-	for _, file := range files {
-		// TODO check mod time, to skip unchanged files.
-		fileChan <- &File{
-			Name:    file.Name(),
-			ModDate: file.ModTime().Unix(),
-			Size:    file.Size(),
-			AbsPath: absPath,
-			RelPath: path[len(basePath):] + string(filepath.Separator),
-			IsDir:   file.IsDir(),
-		}
-		if file.IsDir() {
-			DirWalk(filepath.Join(path, file.Name()), fileChan, false)
+	prevSnap := Cache.Load()
+	items := make(map[string]*File)
+	updateCache := false
+
+	for file := range fileChan {
+		filePath := file.relativePath()
+		cachedFile, found := prevSnap.Get(filePath)
+		if !found || cachedFile.ModDate != file.ModDate || cachedFile.Size != file.Size || cachedFile.ETag != file.ETag || !reflect.DeepEqual(cachedFile.Meta, file.Meta) || !coverFileEqual(cachedFile.CoverFile, file.CoverFile) {
+			updateCache = true
+			if !file.IsDir && file.ContentType == "" {
+				file.SetContentType()
+			}
+			items[filePath] = file
+		} else {
+			items[filePath] = cachedFile
 		}
 	}
-	if toplevel {
-		close(fileChan)
+	if checker, ok := ActiveStorage.(WalkErrorChecker); ok {
+		if walkErr := checker.LastWalkError(); walkErr != nil {
+			log.Printf("sync: preserving existing Cache (%d items) due to upstream walk error: %v", len(prevSnap.Items), walkErr)
+			return
+		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	if updateCache || len(items) != len(prevSnap.Items) {
+		fmt.Println("update items", updateCache, len(items), len(prevSnap.Items))
+		Cache.Update(items)
+	}
+	fmt.Println("ingestion took:", time.Since(start))
+}
+
+func coverFileEqual(a, b *File) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Name == b.Name && a.Size == b.Size && a.ModDate == b.ModDate && a.ETag == b.ETag && a.StorageKey == b.StorageKey
 }

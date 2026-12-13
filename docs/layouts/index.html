@@ -1,0 +1,56 @@
+{{ define "main" }}
+<div class="hero">
+  <div class="eyebrow">Single Static Go Binary · Zero Dependencies · Zero Database</div>
+  <h1>Serve your own files to every app &amp; device you already own.</h1>
+  <p class="lead">
+    Point <code>silo</code> at any folder (or S3 bucket) once. Without touching a database or hammering your disk on requests, your files immediately open natively in <strong>Smart TVs</strong>, <strong>VLC &amp; mpv</strong>, <strong>macOS Finder &amp; Windows Explorer</strong>, <strong>music apps</strong>, <strong>podcast players</strong>, <strong>e-readers</strong>, and <strong>5 bundled web UIs</strong>.
+  </p>
+  <div class="hero-actions">
+    <a class="btn-primary" href="{{ "getting-started/quickstart/" | relURL }}">60-Second Quickstart →</a>
+    <a class="btn-secondary" href="{{ "reference/flags-and-env/" | relURL }}">All Flags &amp; Env Vars</a>
+  </div>
+</div>
+
+<section class="builder-box" aria-labelledby="builderHeading">
+  <div class="builder-header">
+    <div>
+      <h2 id="builderHeading">Interactive Use-Case Command Builder</h2>
+      <p>Pick what you want to do with your folder — copy the exact command and endpoints.</p>
+    </div>
+  </div>
+
+  <div class="builder-controls">
+    <label class="chip-toggle"><input type="checkbox" data-flag="-readonly=true" checked> <span>Read-Only Safety Lock (<code>-readonly</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-dlna=true" data-ep="dlna" checked> <span>Smart TVs &amp; UPnP (<code>-dlna</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-subsonic=true" data-ep="subsonic" checked> <span>Music Apps (<code>-subsonic</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-webdav=true" data-ep="webdav" checked> <span>Finder / Explorer Drive (<code>-webdav</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-remux=true" data-ep="remux" checked> <span>Browser <code>.mkv</code> Playback (<code>-remux</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-probe=true"> <span>Extract ID3/Video Tags &amp; Art (<code>-probe</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-inbox=true" data-ep="inbox"> <span>Family/Team Drop-Box (<code>-inbox</code>)</span></label>
+    <label class="chip-toggle"><input type="checkbox" data-flag="-s3-api=true" data-ep="s3api"> <span>Expose S3 Server (<code>-s3-api</code>)</span></label>
+  </div>
+
+  <div class="builder-path-row">
+    <label for="builderFolder">Folder to serve:</label>
+    <input id="builderFolder" type="text" value="$HOME/Downloads" spellcheck="false">
+  </div>
+
+  <pre class="builder-output"><code id="builderCmd"></code></pre>
+  <div class="builder-endpoints" id="builderEndpoints"></div>
+</section>
+
+<article class="prose">
+  {{ .Content }}
+
+  <h2>Pick a Use Case</h2>
+  <div class="card-grid">
+    {{ range (where .Site.RegularPages "Section" "use-cases").ByWeight }}
+      <a class="usecase-card" href="{{ .RelPermalink }}">
+        {{ with .Params.badge }}<span class="card-badge">{{ . }}</span>{{ end }}
+        <h3>{{ .LinkTitle }}</h3>
+        <p>{{ .Description }}</p>
+      </a>
+    {{ end }}
+  </div>
+</article>
+{{ end }}

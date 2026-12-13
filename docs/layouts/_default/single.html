@@ -1,0 +1,37 @@
+{{ define "main" }}
+<article class="prose">
+  {{ with .Params.badge }}<div class="eyebrow">{{ . }}</div>{{ end }}
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
+
+  <div class="prose-body">
+    {{ .Content }}
+  </div>
+
+  <footer class="pager">
+    {{ with .PrevInSection }}
+      <a class="pager-card" href="{{ .RelPermalink }}">
+        <span class="pager-dir">← Next in section</span>
+        <span class="pager-title">{{ .LinkTitle }}</span>
+      </a>
+    {{ end }}
+    {{ with .NextInSection }}
+      <a class="pager-card pager-prev" href="{{ .RelPermalink }}">
+        <span class="pager-dir">Previous →</span>
+        <span class="pager-title">{{ .LinkTitle }}</span>
+      </a>
+    {{ end }}
+  </footer>
+</article>
+{{ end }}
+
+{{ define "toc" }}
+{{ if and .TableOfContents (gt (len .TableOfContents) 80) }}
+<aside class="toc">
+  <div class="toc-inner">
+    <div class="toc-title">On this page</div>
+    {{ .TableOfContents }}
+  </div>
+</aside>
+{{ end }}
+{{ end }}

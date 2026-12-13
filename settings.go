@@ -4,9 +4,11 @@ import (
 	"flag"
 	"os"
 	"strconv"
+	"sync"
 )
 
 type Settings struct {
+	mu         sync.RWMutex
 	msg        map[string]string
 	VarString  map[string]string
 	VarInt     map[string]int
@@ -15,6 +17,8 @@ type Settings struct {
 }
 
 func (s *Settings) Set(flagName, defaultVar, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.msg[flagName] = message
 	s.VarString[flagName] = defaultVar
 }
@@ -24,31 +28,42 @@ func (s *Settings) SetString(flagName, defaultVar, message string) {
 }
 
 func (s *Settings) SetInt(flagName string, defaultVar int, message string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.msg[flagName] = message
 	s.VarInt[flagName] = defaultVar
 }
 
 func (s *Settings) SetParsed(flagName, defaultVar, message string, parserFunc func(string) string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.msg[flagName] = message
 	s.VarString[flagName] = defaultVar
 	s.Parsers[flagName] = parserFunc
 }
 
 func (s *Settings) SetParsedInt(flagName, defaultVar, message string, parserFunc func(int) int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.msg[flagName] = message
 	s.VarString[flagName] = defaultVar
 	s.ParsersInt[flagName] = parserFunc
 }
 
-func (s Settings) Get(flagName string) string {
+func (s *Settings) Get(flagName string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.VarString[flagName]
 }
 
-func (s Settings) GetInt(flagName string) int {
+func (s *Settings) GetInt(flagName string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.VarInt[flagName]
 }
 
 func (s *Settings) HandleCMDLineInput() {
+	s.mu.Lock()
 	parsedString := make(map[string]*string)
 	for key, val := range s.VarString {
 		var newV = flag.String(key, val, s.msg[key])
@@ -59,8 +74,12 @@ func (s *Settings) HandleCMDLineInput() {
 		var newV = flag.Int(key, val, s.msg[key])
 		parsedInt[key] = newV
 	}
+	s.mu.Unlock()
+
 	flag.Parse()
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for key, val := range parsedString {
 		if parseFunc, found := s.Parsers[key]; found {
 			s.VarString[key] = parseFunc(*val)
@@ -78,13 +97,15 @@ func (s *Settings) HandleCMDLineInput() {
 }
 
 func (s *Settings) HandleOSInput() {
-	for key, _ := range s.VarString {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.VarString {
 		varEnv, found := os.LookupEnv(key)
 		if found {
 			s.VarString[key] = varEnv
 		}
 	}
-	for key, _ := range s.VarInt {
+	for key := range s.VarInt {
 		varEnv, found := os.LookupEnv(key)
 		if found {
 			if num, err := strconv.Atoi(varEnv); err == nil {
