@@ -15,20 +15,28 @@
   <div class="dl-top">
     <div class="dl-meta">
       <div class="dl-detected" id="osDetectedBadge">Detected platform: macOS (Apple Silicon)</div>
-      <h2 id="dlHeading">One-Click Binary Download</h2>
-      <p>Single self-contained executable built by GitHub Actions — no runtime, no installer, no dependencies.</p>
+      <h2 id="dlHeading">One-Click Download — Native Desktop App or CLI</h2>
+      <p>Zero terminal required: install the native <strong>Silo Desktop</strong> app (menu-bar / tray + native window) to pick a folder and flip features on/off — or download the static CLI binary.</p>
     </div>
     <div class="dl-cta-wrap">
-      <a class="dl-primary-btn" id="osDownloadBtn" href="https://github.com/Attumm/silo/releases/download/nightly/silo_nightly_darwin_arm64.tar.gz">
+      <a class="dl-primary-btn" id="osDesktopDownloadBtn" href="https://github.com/Attumm/silo/releases/download/nightly/Silo-nightly-macOS-arm64.dmg">
         <span class="dl-icon" aria-hidden="true">⬇</span>
         <span class="dl-btn-copy">
-          <strong id="osDownloadLabel">Download for macOS (Apple Silicon)</strong>
-          <small id="osDownloadSub">silo_nightly_darwin_arm64.tar.gz · Static Binary</small>
+          <strong id="osDesktopDownloadLabel">Desktop App for macOS (Apple Silicon)</strong>
+          <small id="osDesktopDownloadSub">Silo-nightly-macOS-arm64.dmg · Native WKWebView + Menu Bar</small>
+        </span>
+      </a>
+      <a class="dl-secondary-btn" id="osDownloadBtn" href="https://github.com/Attumm/silo/releases/download/nightly/silo_nightly_darwin_arm64.tar.gz">
+        <span class="dl-icon" aria-hidden="true">⌘</span>
+        <span class="dl-btn-copy">
+          <strong id="osDownloadLabel">CLI Binary for macOS (Apple Silicon)</strong>
+          <small id="osDownloadSub">silo_nightly_darwin_arm64.tar.gz · Headless / NAS / Docker</small>
         </span>
       </a>
     </div>
   </div>
-  <div class="dl-platforms" id="osPlatformLinks" aria-label="All platform downloads"></div>
+  <div class="dl-platforms" id="osDesktopPlatformLinks" aria-label="All Desktop App installers"></div>
+  <div class="dl-platforms dl-platforms-cli" id="osPlatformLinks" aria-label="All CLI binary downloads"></div>
 </section>
 
 <section class="builder-box" aria-labelledby="builderHeading">

@@ -106,10 +106,31 @@ func newRouter() *http.ServeMux {
 }
 
 func main() {
+	if isDesktopBuild() && len(os.Args) > 1 {
+		cleaned := make([]string, 0, len(os.Args))
+		cleaned = append(cleaned, os.Args[0])
+		for _, a := range os.Args[1:] {
+			if len(a) >= 5 && a[:5] == "-psn_" {
+				continue
+			}
+			cleaned = append(cleaned, a)
+		}
+		os.Args = cleaned
+	}
 	showVersion := flag.Bool("version", false, "Print silo version and exit")
 	SETTINGS.Parse()
 	if *showVersion {
 		fmt.Println(VersionBanner())
+		return
+	}
+	if isDesktopBuild() {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		prepareDesktopInitialSettings()
+		go syncFiles(ctx)
+		if err := runDesktopApp(ctx); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	if SETTINGS.Get("enrich") == "true" {
