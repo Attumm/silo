@@ -158,7 +158,7 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
         env["GOARCH"] = goarch
         subprocess.run(
             [
-                "go", "build", "-tags", "silodesktop", "-trimpath",
+                "go", "build", "-tags", "silodesktop", "-trimpath", "-buildvcs=false",
                 f"-ldflags=-s -w -buildid= -X main.version={version}",
                 "-o", str(exe_out), ".",
             ],
@@ -209,7 +209,7 @@ def build_windows_exes(root: pathlib.Path, out_dir: pathlib.Path, version: str) 
         env["GOARCH"] = goarch
         subprocess.run(
             [
-                "go", "build", "-tags", "silodesktop", "-trimpath",
+                "go", "build", "-tags", "silodesktop", "-trimpath", "-buildvcs=false",
                 f"-ldflags=-s -w -buildid= -H=windowsgui -X main.version={version}",
                 "-o", str(out_dir / exe_name), ".",
             ],
@@ -483,7 +483,7 @@ compile_one() {{
   cc_bin="$2"
   echo "  -> [linux/$goarch] Compiling native CGo GTK3/WebKit2GTK + Tray binary & AppImage runtime..."
   CGO_ENABLED=1 GOOS=linux GOARCH="$goarch" CC="$cc_bin" \\
-    go build -tags silodesktop -trimpath \\
+    go build -tags silodesktop -trimpath -buildvcs=false \\
     -ldflags="-s -w -buildid= -X main.version={version}" \\
     -o "/work/silo-desktop-$goarch" .
   "$cc_bin" -Os -s /work/runtime.c -o "/work/runtime-$goarch" -lz
