@@ -157,19 +157,19 @@ jobs:
       attestations: write
     steps:
       - name: Download CLI release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: release-assets
 
       - name: Download macOS Desktop .dmg assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-macos
           path: release-assets
 
       - name: Download Windows & Linux Desktop assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: release-assets
@@ -210,19 +210,19 @@ jobs:
       contents: write
     steps:
       - name: Download CLI release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: release-assets
 
       - name: Download macOS Desktop .dmg assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-macos
           path: release-assets
 
       - name: Download Windows & Linux Desktop assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: release-assets
@@ -339,7 +339,7 @@ jobs:
       contents: read
     steps:
       - name: Download rendered store manifests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-store-manifests
           path: stores
