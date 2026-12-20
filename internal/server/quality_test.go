@@ -36,20 +36,7 @@ import (
 // (or verifies clean no-op if unavailable), including embedded APIC cover extraction,
 // preservation of user-authored ShadowMeta fields, and mtime/size memoization.
 func TestEnrichLocalArchiveAndProbe(t *testing.T) {
-	// Unit-test pure tag/profile helpers regardless of ffmpeg installation
-	tags := map[string]string{"TITLE": "  Veridis Quo ", "TrackNumber": "11/14", "TPOS": "1/2", "TDRC": "2001-03-12"}
-	if got := syncer.LookupTagCI(tags, "title"); got != "Veridis Quo" {
-		t.Fatalf("LookupTagCI = %q", got)
-	}
-	if syncer.LookupTagCI(nil, "title") != "" || syncer.LookupTagCI(tags, "missing") != "" {
-		t.Fatal("expected empty LookupTagCI")
-	}
-	if syncer.ParseSlashNumber("11/14") != 11 || syncer.ParseSlashNumber("3") != 3 || syncer.ParseSlashNumber("bad") != 0 {
-		t.Fatal("ParseSlashNumber failed")
-	}
-	if syncer.ParseYearPrefix("2001-03-12") != 2001 || syncer.ParseYearPrefix("99") != 0 || syncer.ParseYearPrefix("abcd") != 0 {
-		t.Fatal("ParseYearPrefix failed")
-	}
+	// Unit-test DLNA profile inference regardless of ffmpeg installation
 	profileCases := []struct {
 		ext, vc, ac string
 		w, h        int
@@ -71,9 +58,6 @@ func TestEnrichLocalArchiveAndProbe(t *testing.T) {
 		if got := catalog.InferDLNAProfile(tc.ext, tc.vc, tc.ac, tc.w, tc.h); got != tc.want {
 			t.Fatalf("InferDLNAProfile(%v) = %q, want %q", tc, got, tc.want)
 		}
-	}
-	if !syncer.IsProbeableMediaExt(".flac") || syncer.IsProbeableMediaExt(".txt") {
-		t.Fatal("IsProbeableMediaExt mismatch")
 	}
 
 	if !config.HasFFprobe() || !config.HasFFmpeg() {

@@ -15,7 +15,7 @@ import (
 	"github.com/Attumm/silo/internal/config"
 )
 
-func IsProbeableMediaExt(ext string) bool {
+func isProbeableMediaExt(ext string) bool {
 	switch strings.ToLower(ext) {
 	case ".mp3", ".flac", ".m4a", ".ogg", ".opus", ".wav", ".aac",
 		".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v",
@@ -47,7 +47,7 @@ type ffprobeOutput struct {
 	} `json:"format"`
 }
 
-func LookupTagCI(tags map[string]string, keys ...string) string {
+func lookupTagCI(tags map[string]string, keys ...string) string {
 	if len(tags) == 0 {
 		return ""
 	}
@@ -61,7 +61,7 @@ func LookupTagCI(tags map[string]string, keys ...string) string {
 	return ""
 }
 
-func ParseSlashNumber(raw string) int {
+func parseSlashNumber(raw string) int {
 	raw = strings.TrimSpace(raw)
 	if idx := strings.IndexByte(raw, '/'); idx >= 0 {
 		raw = raw[:idx]
@@ -70,7 +70,7 @@ func ParseSlashNumber(raw string) int {
 	return n
 }
 
-func ParseYearPrefix(raw string) int {
+func parseYearPrefix(raw string) int {
 	raw = strings.TrimSpace(raw)
 	if len(raw) >= 4 {
 		if y, err := strconv.Atoi(raw[:4]); err == nil && y >= 1000 && y <= 2999 {
@@ -108,7 +108,7 @@ func EnrichLocalArchive(ctx context.Context, baseDir string) (int, error) {
 			return nil
 		}
 		ext := filepath.Ext(name)
-		if !IsProbeableMediaExt(ext) {
+		if !isProbeableMediaExt(ext) {
 			return nil
 		}
 
@@ -128,7 +128,7 @@ func EnrichLocalArchive(ctx context.Context, baseDir string) (int, error) {
 			}
 		}
 
-		meta, hasEmbeddedPic, ok := ProbeMediaFile(ctx, p, ext)
+		meta, hasEmbeddedPic, ok := probeMediaFile(ctx, p, ext)
 		if !ok {
 			return nil
 		}
@@ -176,7 +176,7 @@ func EnrichLocalArchive(ctx context.Context, baseDir string) (int, error) {
 	return enriched, err
 }
 
-func ProbeMediaFile(ctx context.Context, fullPath, ext string) (catalog.ShadowMeta, bool, bool) {
+func probeMediaFile(ctx context.Context, fullPath, ext string) (catalog.ShadowMeta, bool, bool) {
 	cmd := exec.CommandContext(ctx, "ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", fullPath)
 	out, err := cmd.Output()
 	if err != nil {
@@ -244,13 +244,13 @@ func ProbeMediaFile(ctx context.Context, fullPath, ext string) (catalog.ShadowMe
 		}
 	}
 
-	m.Title = LookupTagCI(mergedTags, "title")
-	m.Artist = LookupTagCI(mergedTags, "artist", "album_artist", "albumartist")
-	m.Album = LookupTagCI(mergedTags, "album")
-	m.Genre = LookupTagCI(mergedTags, "genre")
-	m.Track = ParseSlashNumber(LookupTagCI(mergedTags, "track", "tracknumber"))
-	m.Disc = ParseSlashNumber(LookupTagCI(mergedTags, "disc", "discnumber", "tpos"))
-	m.Year = ParseYearPrefix(LookupTagCI(mergedTags, "date", "year", "tdrc", "tyer"))
+	m.Title = lookupTagCI(mergedTags, "title")
+	m.Artist = lookupTagCI(mergedTags, "artist", "album_artist", "albumartist")
+	m.Album = lookupTagCI(mergedTags, "album")
+	m.Genre = lookupTagCI(mergedTags, "genre")
+	m.Track = parseSlashNumber(lookupTagCI(mergedTags, "track", "tracknumber"))
+	m.Disc = parseSlashNumber(lookupTagCI(mergedTags, "disc", "discnumber", "tpos"))
+	m.Year = parseYearPrefix(lookupTagCI(mergedTags, "date", "year", "tdrc", "tyer"))
 	m.DLNAProfile = catalog.InferDLNAProfile(ext, m.VideoCodec, m.AudioCodec, m.Width, m.Height)
 
 	return m, hasAttachedPic, true

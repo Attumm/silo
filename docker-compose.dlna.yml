@@ -5,7 +5,7 @@ services:
   silo:
     build:
       context: .
-      dockerfile: docker-test/Dockerfile.silo
+      dockerfile: Dockerfile.ffmpeg
     image: silo:media
     network_mode: host
     restart: unless-stopped
