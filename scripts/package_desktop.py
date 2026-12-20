@@ -158,9 +158,9 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
         env["GOARCH"] = goarch
         subprocess.run(
             [
-                "go", "build", "-tags", "silodesktop", "-trimpath", "-buildvcs=false",
-                f"-ldflags=-s -w -buildid= -X main.version={version}",
-                "-o", str(exe_out), ".",
+                "go", "build", "-trimpath", "-buildvcs=false",
+                f"-ldflags=-s -w -buildid= -X github.com/Attumm/silo/internal/config.buildVersion={version}",
+                "-o", str(exe_out), "./cmd/silo-desktop",
             ],
             cwd=str(root),
             env=env,
@@ -209,9 +209,9 @@ def build_windows_exes(root: pathlib.Path, out_dir: pathlib.Path, version: str) 
         env["GOARCH"] = goarch
         subprocess.run(
             [
-                "go", "build", "-tags", "silodesktop", "-trimpath", "-buildvcs=false",
-                f"-ldflags=-s -w -buildid= -H=windowsgui -X main.version={version}",
-                "-o", str(out_dir / exe_name), ".",
+                "go", "build", "-trimpath", "-buildvcs=false",
+                f"-ldflags=-s -w -buildid= -H=windowsgui -X github.com/Attumm/silo/internal/config.buildVersion={version}",
+                "-o", str(out_dir / exe_name), "./cmd/silo-desktop",
             ],
             cwd=str(root),
             env=env,
@@ -449,10 +449,15 @@ def assemble_type2_appimage(out_path: pathlib.Path, runtime_bytes: bytes, app_bi
 
 def build_linux_packages(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib.Path, version: str, desktop_bytes: bytes, svg_bytes: bytes, png_bytes: bytes) -> None:
     is_linux = platform.system() == "Linux"
-    has_docker = shutil.which("docker") is not None
+    skip_docker = os.environ.get("SILO_SKIP_DOCKER") == "1"
+    has_docker = (
+        not skip_docker
+        and shutil.which("docker") is not None
+        and subprocess.run(["docker", "info"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    )
 
     if not is_linux and not has_docker:
-        print("  [skip Linux CGo packages: neither Linux host nor Docker available]")
+        print("  [skip Linux CGo packages: neither Linux host nor running Docker daemon available]")
         return
 
     linux_work = staging / "linux-build"
@@ -483,9 +488,9 @@ compile_one() {{
   cc_bin="$2"
   echo "  -> [linux/$goarch] Compiling native CGo GTK3/WebKit2GTK + Tray binary & AppImage runtime..."
   CGO_ENABLED=1 GOOS=linux GOARCH="$goarch" CC="$cc_bin" \\
-    go build -tags silodesktop -trimpath -buildvcs=false \\
-    -ldflags="-s -w -buildid= -X main.version={version}" \\
-    -o "/work/silo-desktop-$goarch" .
+    go build -trimpath -buildvcs=false \\
+    -ldflags="-s -w -buildid= -X github.com/Attumm/silo/internal/config.buildVersion={version}" \\
+    -o "/work/silo-desktop-$goarch" ./cmd/silo-desktop
   "$cc_bin" -Os -s /work/runtime.c -o "/work/runtime-$goarch" -lz
   cp "/work/silo-desktop-$goarch" "/work/AppDir-$goarch/usr/bin/silo-desktop"
   chmod 0755 "/work/AppDir-$goarch/usr/bin/silo-desktop"
@@ -523,6 +528,9 @@ fi
             subprocess.run(["sh", script_path], check=True)
         finally:
             os.unlink(script_path)
+    elif not has_docker:
+        print("  [skip Linux CGo packages: host cross-toolchain unavailable and Docker disabled]")
+        return
     else:
         print("  -> Building Linux amd64 & arm64 CGo binaries + SquashFS inside golang:1.24-bookworm container...")
         docker_cmd = (

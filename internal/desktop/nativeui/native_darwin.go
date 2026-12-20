@@ -1,0 +1,126 @@
+//go:build darwin && cgo
+
+package nativeui
+
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework Cocoa -framework WebKit
+
+#include <stdlib.h>
+
+extern void siloDarwinRunApp(const char *cURL);
+extern void siloDarwinQuitApp(void);
+extern void siloDarwinFocusWindow(void);
+extern void siloDarwinUpdateTray(int running, int port, const char *cFolder);
+extern char *siloDarwinPickFolder(const char *cInitialDir, int *outCancelled);
+*/
+import "C"
+
+import (
+	"context"
+	"path/filepath"
+	"runtime"
+	"sync"
+	"unsafe"
+)
+
+func init() {
+	// Pin main.main to macOS thread 0 as required by AppKit / WKWebView.
+	runtime.LockOSThread()
+}
+
+var (
+	darwinMu     sync.Mutex
+	darwinCb     Callbacks
+	darwinOnExit func()
+)
+
+//export goSiloDarwinWillTerminate
+func goSiloDarwinWillTerminate() {
+	darwinMu.Lock()
+	fn := darwinOnExit
+	darwinOnExit = nil
+	darwinMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+//export goSiloDarwinTrayAction
+func goSiloDarwinTrayAction(action C.int) {
+	darwinMu.Lock()
+	cb := darwinCb
+	darwinMu.Unlock()
+	if cb == nil {
+		return
+	}
+	go func() {
+		switch int(action) {
+		case 1:
+			cb.TrayTogglePower()
+		case 2:
+			cb.TrayPickAndApplyFolder()
+		case 3:
+			cb.TrayMountWebDAV()
+		case 4:
+			cb.TrayOpenBrowser()
+		}
+	}()
+}
+
+func HasEmbeddedWebView() bool {
+	return true
+}
+
+func PickerAvailable(_ Callbacks) bool {
+	return true
+}
+
+func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) error {
+	darwinMu.Lock()
+	darwinCb = cb
+	darwinOnExit = onExit
+	darwinMu.Unlock()
+
+	go func() {
+		<-ctx.Done()
+		RequestQuit()
+	}()
+
+	cURL := C.CString(launchURL)
+	defer C.free(unsafe.Pointer(cURL))
+	C.siloDarwinRunApp(cURL)
+	return nil
+}
+
+func RequestQuit() {
+	C.siloDarwinQuitApp()
+}
+
+func FocusWindow() {
+	C.siloDarwinFocusWindow()
+}
+
+func UpdateTrayState(running bool, port int, folder string) {
+	runInt := C.int(0)
+	if running {
+		runInt = 1
+	}
+	cFolder := C.CString(folder)
+	defer C.free(unsafe.Pointer(cFolder))
+	C.siloDarwinUpdateTray(runInt, C.int(port), cFolder)
+}
+
+func PickFolderModal(_ Callbacks, initialDir string) (string, bool, bool, error) {
+	cInit := C.CString(initialDir)
+	defer C.free(unsafe.Pointer(cInit))
+	var cancelled C.int
+	cRes := C.siloDarwinPickFolder(cInit, &cancelled)
+	if cRes != nil {
+		defer C.free(unsafe.Pointer(cRes))
+	}
+	if cancelled != 0 || cRes == nil {
+		return "", true, true, nil
+	}
+	return filepath.Clean(C.GoString(cRes)), false, true, nil
+}

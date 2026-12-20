@@ -30,12 +30,12 @@ set -euo pipefail
 #     3. Path-traversal and 404 floods terminate in nanoseconds in Go memory
 #        without probing the host kernel or filesystem.
 #
-#   Enforced mechanically in arch_gate_test.go (Gate 1B + Gate 1D below):
-#     - Static AST ban on /resync routes, HTTP-triggered Walk/syncOnce, HTTP
+#   Enforced mechanically in internal/server/arch_gate_test.go (Gate 1B + 1D):
+#     - Static AST ban on /resync routes, HTTP-triggered Walk/SyncOnce, HTTP
 #       Cache mutations, and os.* metadata syscalls in Snapshot view modules.
 #     - Runtime zero-syscall proof: deletes the entire backing directory from
-#       disk + arms a fail-on-touch Storage trap after syncOnce, then exercises
-#       39 HTTP/protocol endpoints from Snapshot alone.
+#       disk + arms a fail-on-touch Storage trap after SyncOnce, then exercises
+#       43 HTTP/protocol endpoints from Snapshot alone.
 #     - Parallel throughput/allocation benchmarks + CPU/memory pprof gate
 #       proving 0-alloc Snapshot reads, >10,000,000 calls/hr HTTP capacity, and
 #       zero os.Stat/ReadDir/Open calls in hot-path profiles.
@@ -54,10 +54,21 @@ BENCH_TIME="${BENCH_TIME:-200ms}"
 echo "=================================================================="
 echo "[GATE 1A] Go Formatting, Zero-Dependency Invariant & Cross-OS Vet"
 echo "=================================================================="
-UNFORMATTED="$(gofmt -l *.go)"
+UNFORMATTED="$(gofmt -l cmd internal web)"
 if [[ -n "$UNFORMATTED" ]]; then
   echo "FAIL: Unformatted Go files detected:"
   echo "$UNFORMATTED"
+  exit 1
+fi
+
+if compgen -G "*.go" >/dev/null || compgen -G "*.m" >/dev/null || compgen -G "*.c" >/dev/null; then
+  echo "FAIL: Root-level .go/.m/.c source files detected (all Go/C/ObjC sources must live under cmd/, internal/, or web/)!"
+  ls -la *.go *.m *.c 2>/dev/null || true
+  exit 1
+fi
+
+if ! cmp -s VERSION internal/config/VERSION; then
+  echo "FAIL: VERSION and internal/config/VERSION are out of sync!"
   exit 1
 fi
 
@@ -67,12 +78,19 @@ if grep -Eq '^[[:space:]]*require' go.mod; then
   exit 1
 fi
 
+CATALOG_IMPORTS="$(go list -f '{{join .Imports "\n"}}' ./internal/catalog)"
+if echo "$CATALOG_IMPORTS" | grep -Eq '^(os|os/exec|github\.com/Attumm/silo/internal/storage)$'; then
+  echo "FAIL: internal/catalog imported forbidden OS/storage package:"
+  echo "$CATALOG_IMPORTS"
+  exit 1
+fi
+
 go vet ./...
-GOOS=linux GOARCH=amd64 go vet ./...
-GOOS=windows GOARCH=amd64 go vet ./...
-CGO_ENABLED=0 go build -o /tmp/silo-gate-bin .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go vet ./...
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
+CGO_ENABLED=0 go build -o /tmp/silo-gate-bin ./cmd/silo
 rm -f /tmp/silo-gate-bin
-echo "  [OK] gofmt clean, 0 external deps in go.mod, cross-OS go vet & CGO_ENABLED=0 static build passed"
+echo "  [OK] gofmt clean, VERSION synced, 0 external deps, catalog pure-RAM imports, cross-OS go vet & CGO_ENABLED=0 build passed"
 
 echo ""
 echo "=================================================================="
@@ -88,7 +106,8 @@ cleanup_temps() {
 }
 trap 'cleanup_temps' EXIT
 
-go test -race -shuffle=on -covermode=atomic -coverprofile="$COV_FILE" ./...
+COVER_PKGS="./internal/config,./internal/pathutil,./internal/catalog,./internal/storage,./internal/syncer,./internal/protocol/...,./internal/server,./internal/desktop"
+go test -race -shuffle=on -covermode=atomic -coverpkg="$COVER_PKGS" -coverprofile="$COV_FILE" ./...
 TOTAL_COV="$(go tool cover -func="$COV_FILE" | awk '/^total:/ {gsub(/%/, "", $3); print $3}')"
 echo "  [OK] Cache AST + destroyed-disk zero-syscall trap tests passed under -race"
 echo "  Total statement coverage: ${TOTAL_COV}% (required >= ${MIN_COVERAGE}%)"
@@ -104,14 +123,16 @@ echo ""
 echo "=================================================================="
 echo "[GATE 1C] Native Go Fuzzing (${FUZZ_SECONDS} per parser target)"
 echo "=================================================================="
-for target in \
-  FuzzSafeJoinBaseAndCleanFilename \
-  FuzzAWSChunkedReaderNoGoroutineLeak \
-  FuzzDLNASOAPAndSSDPParsers \
-  FuzzConvertSRTToVTTAndPropfind
+for spec in \
+  "./internal/pathutil:FuzzSafeJoinBaseAndCleanFilename" \
+  "./internal/protocol/s3api:FuzzAWSChunkedReaderNoGoroutineLeak" \
+  "./internal/protocol/dlna:FuzzDLNASOAPAndSSDPParsers" \
+  "./internal/server:FuzzConvertSRTToVTTAndPropfind"
 do
-  echo "  -> go test -fuzz=^${target}$ -fuzztime=${FUZZ_SECONDS}"
-  go test -run="^$" -fuzz="^${target}$" -fuzztime="${FUZZ_SECONDS}" .
+  pkg="${spec%%:*}"
+  target="${spec##*:}"
+  echo "  -> go test -fuzz=^${target}$ -fuzztime=${FUZZ_SECONDS} ${pkg}"
+  go test -run="^$" -fuzz="^${target}$" -fuzztime="${FUZZ_SECONDS}" "$pkg"
 done
 
 echo ""
@@ -119,7 +140,7 @@ echo "=================================================================="
 echo "[GATE 1D] Cache Syscall-Decoupling Benchmarks (>= 10M calls/hr) & CPU/Heap Profiling"
 echo "=================================================================="
 go test -run="^$" -bench="^BenchmarkCacheDecoupled_" -benchmem -benchtime="${BENCH_TIME}" \
-  -o "$TEST_BIN" -cpuprofile="$CPU_PROF" -memprofile="$MEM_PROF" . | tee "$BENCH_OUT"
+  -o "$TEST_BIN" -cpuprofile="$CPU_PROF" -memprofile="$MEM_PROF" ./internal/server | tee "$BENCH_OUT"
 
 # 1. SnapshotGetParallel must remain 0 B/op and 0 allocs/op (pure lock-free RAM lookup).
 awk '
@@ -172,7 +193,7 @@ awk '
 # 3. Validate CPU & memory pprof artifacts and confirm zero filesystem metadata syscalls in hot profile.
 CPU_TOP="$(go tool pprof -top -nodecount=25 "$CPU_PROF")"
 MEM_TOP="$(go tool pprof -alloc_space -top -nodecount=15 "$MEM_PROF")"
-if echo "$CPU_TOP" | grep -Eq 'os\.(Stat|Lstat|ReadDir|ReadFile|Open)|LocalStorage\.(Open|Walk)'; then
+if echo "$CPU_TOP" | grep -Eq 'os\.(Stat|Lstat|ReadDir|ReadFile|Open)|LocalStorage\)\.(Open|Walk)|LocalStorage\.(Open|Walk)'; then
   echo "FAIL: Host filesystem syscall detected in Cache hot-path CPU profile!"
   echo "$CPU_TOP"
   exit 1

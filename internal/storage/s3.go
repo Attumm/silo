@@ -1,0 +1,663 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Attumm/silo/internal/catalog"
+	"github.com/Attumm/silo/internal/pathutil"
+)
+
+type S3Storage struct {
+	Endpoint    string
+	Bucket      string
+	Region      string
+	AccessKey   string
+	SecretKey   string
+	Prefix      string
+	CacheDir    string
+	CacheMaxMB  int64
+	Client      *http.Client
+	Catalog     catalog.Reader
+	walkErrMu   sync.Mutex
+	lastWalkErr error
+}
+
+func (s3s *S3Storage) setWalkErr(err error) {
+	s3s.walkErrMu.Lock()
+	s3s.lastWalkErr = err
+	s3s.walkErrMu.Unlock()
+}
+
+func (s3s *S3Storage) LastWalkError() error {
+	s3s.walkErrMu.Lock()
+	defer s3s.walkErrMu.Unlock()
+	return s3s.lastWalkErr
+}
+
+type s3ListBucketResult struct {
+	IsTruncated           bool       `xml:"IsTruncated"`
+	NextContinuationToken string     `xml:"NextContinuationToken"`
+	Contents              []s3Object `xml:"Contents"`
+}
+
+type s3Object struct {
+	Key          string `xml:"Key"`
+	LastModified string `xml:"LastModified"`
+	ETag         string `xml:"ETag"`
+	Size         int64  `xml:"Size"`
+}
+
+func (s3s *S3Storage) objectURL(key string, query url.Values) string {
+	var b strings.Builder
+	b.WriteString(s3s.Endpoint)
+	if s3s.Bucket != "" {
+		b.WriteByte('/')
+		b.WriteString(AWSEscape(s3s.Bucket))
+	}
+	if key != "" {
+		for _, seg := range strings.Split(strings.TrimLeft(key, "/"), "/") {
+			b.WriteByte('/')
+			b.WriteString(AWSEscape(seg))
+		}
+	} else if s3s.Bucket == "" {
+		b.WriteByte('/')
+	}
+	if len(query) > 0 {
+		b.WriteByte('?')
+		b.WriteString(query.Encode())
+	}
+	return b.String()
+}
+
+func (s3s *S3Storage) signRequest(req *http.Request, payloadHash string) {
+	if s3s.AccessKey == "" || s3s.AccessKey == "not-set" || s3s.SecretKey == "" || s3s.SecretKey == "not-set" {
+		return
+	}
+	region := s3s.Region
+	if region == "" || region == "not-set" {
+		region = "us-east-1"
+	}
+	now := time.Now().UTC()
+	amzDate := now.Format("20060102T150405Z")
+	dateStamp := now.Format("20060102")
+
+	if payloadHash == "" {
+		payloadHash = "UNSIGNED-PAYLOAD"
+	}
+	req.Header.Set("x-amz-date", amzDate)
+	req.Header.Set("x-amz-content-sha256", payloadHash)
+
+	host := req.URL.Host
+	canonicalURI := AWSEncodePath(req.URL.Path)
+	if canonicalURI == "" {
+		canonicalURI = "/"
+	}
+
+	q := req.URL.Query()
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	qParts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		vals := q[k]
+		sort.Strings(vals)
+		for _, v := range vals {
+			qParts = append(qParts, AWSEscape(k)+"="+AWSEscape(v))
+		}
+	}
+	canonicalQuery := strings.Join(qParts, "&")
+
+	signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+	canonicalHeaders := fmt.Sprintf("host:%s\nx-amz-content-sha256:%s\nx-amz-date:%s\n", host, payloadHash, amzDate)
+	canonicalReq := strings.Join([]string{
+		req.Method,
+		canonicalURI,
+		canonicalQuery,
+		canonicalHeaders,
+		signedHeaders,
+		payloadHash,
+	}, "\n")
+
+	credScope := dateStamp + "/" + region + "/s3/aws4_request"
+	reqHash := SHA256Hex([]byte(canonicalReq))
+	stringToSign := strings.Join([]string{
+		"AWS4-HMAC-SHA256",
+		amzDate,
+		credScope,
+		reqHash,
+	}, "\n")
+
+	kDate := HMACSHA256([]byte("AWS4"+s3s.SecretKey), dateStamp)
+	kRegion := HMACSHA256(kDate, region)
+	kService := HMACSHA256(kRegion, "s3")
+	kSigning := HMACSHA256(kService, "aws4_request")
+	signature := hex.EncodeToString(HMACSHA256(kSigning, stringToSign))
+
+	authHeader := fmt.Sprintf(
+		"AWS4-HMAC-SHA256 Credential=%s/%s, SignedHeaders=%s, Signature=%s",
+		s3s.AccessKey, credScope, signedHeaders, signature,
+	)
+	req.Header.Set("Authorization", authHeader)
+}
+
+// AWSEscape implements strict RFC 3986 percent-encoding required by AWS Signature V4.
+func AWSEscape(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '-' || c == '_' || c == '.' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func AWSEncodePath(p string) string {
+	if p == "" || p == "/" {
+		return "/"
+	}
+	segs := strings.Split(p, "/")
+	for i, seg := range segs {
+		segs[i] = AWSEscape(seg)
+	}
+	out := strings.Join(segs, "/")
+	if !strings.HasPrefix(out, "/") {
+		out = "/" + out
+	}
+	return out
+}
+
+func HMACSHA256(key []byte, data string) []byte {
+	h := hmac.New(sha256.New, key)
+	h.Write([]byte(data))
+	return h.Sum(nil)
+}
+
+func SHA256Hex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func (s3s *S3Storage) httpClient() *http.Client {
+	if s3s.Client != nil {
+		return s3s.Client
+	}
+	return http.DefaultClient
+}
+
+func (s3s *S3Storage) Walk(ctx context.Context) (<-chan *catalog.File, error) {
+	ch := make(chan *catalog.File, 100)
+	s3s.setWalkErr(nil)
+	if s3s.Endpoint == "" || s3s.Endpoint == "not-set" {
+		err := errors.New("s3-endpoint not configured")
+		s3s.setWalkErr(err)
+		close(ch)
+		return ch, err
+	}
+	go func() {
+		defer close(ch)
+		s3s.walkBucket(ctx, ch)
+	}()
+	return ch, nil
+}
+
+func (s3s *S3Storage) walkBucket(ctx context.Context, ch chan<- *catalog.File) {
+	var objs []s3Object
+	shadowKeys := make(map[string]s3Object)
+	coverKeys := make(map[string]s3Object)
+	token := ""
+
+	for {
+		q := url.Values{}
+		q.Set("list-type", "2")
+		if s3s.Prefix != "" {
+			q.Set("prefix", s3s.Prefix+"/")
+		}
+		if token != "" {
+			q.Set("continuation-token", token)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3s.objectURL("", q), nil)
+		if err != nil {
+			s3s.setWalkErr(err)
+			log.Printf("s3 sync: request error: %v", err)
+			return
+		}
+		s3s.signRequest(req, "")
+		resp, err := s3s.httpClient().Do(req)
+		if err != nil {
+			s3s.setWalkErr(err)
+			log.Printf("s3 sync: fetch error: %v", err)
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			s3s.setWalkErr(fmt.Errorf("s3 list status %d", resp.StatusCode))
+			log.Printf("s3 sync: unexpected status %d: %s", resp.StatusCode, string(body))
+			return
+		}
+		var parsed s3ListBucketResult
+		if err := xml.Unmarshal(body, &parsed); err != nil {
+			s3s.setWalkErr(err)
+			log.Printf("s3 sync: xml parse error: %v", err)
+			return
+		}
+		for _, o := range parsed.Contents {
+			if strings.HasSuffix(o.Key, "/") {
+				continue
+			}
+			if strings.HasSuffix(o.Key, catalog.ShadowSuffix) {
+				shadowKeys[strings.TrimSuffix(o.Key, catalog.ShadowSuffix)] = o
+				continue
+			}
+			if strings.HasSuffix(o.Key, catalog.CoverSidecarSuffix) {
+				coverKeys[strings.TrimSuffix(o.Key, catalog.CoverSidecarSuffix)] = o
+				continue
+			}
+			objs = append(objs, o)
+		}
+		if !parsed.IsTruncated || parsed.NextContinuationToken == "" {
+			break
+		}
+		token = parsed.NextContinuationToken
+	}
+
+	modOf := func(o s3Object) int64 {
+		if t, err := time.Parse(time.RFC3339, o.LastModified); err == nil {
+			return t.Unix()
+		}
+		return 0
+	}
+	dirMod := make(map[string]int64)
+	for _, o := range objs {
+		rel := o.Key
+		if s3s.Prefix != "" {
+			rel = strings.TrimPrefix(rel, s3s.Prefix+"/")
+		}
+		rel = strings.TrimLeft(rel, "/")
+		m := modOf(o)
+		for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+			if m > dirMod[d] {
+				dirMod[d] = m
+			}
+		}
+	}
+
+	var prevSnap *catalog.Snapshot
+	if s3s.Catalog != nil {
+		prevSnap = s3s.Catalog.Load()
+	}
+	seenDirs := make(map[string]bool)
+	for _, o := range objs {
+		relKey := o.Key
+		if s3s.Prefix != "" {
+			relKey = strings.TrimPrefix(relKey, s3s.Prefix+"/")
+		}
+		relKey = strings.TrimLeft(relKey, "/")
+		if relKey == "" {
+			continue
+		}
+
+		parts := strings.Split(relKey, "/")
+		name := parts[len(parts)-1]
+		dirParts := parts[:len(parts)-1]
+
+		for i := range dirParts {
+			dirFull := strings.Join(dirParts[:i+1], "/")
+			if seenDirs[dirFull] {
+				continue
+			}
+			seenDirs[dirFull] = true
+			parentRel := "/"
+			if i > 0 {
+				parentRel = "/" + strings.Join(dirParts[:i], "/") + "/"
+			}
+			ch <- &catalog.File{
+				Name:    dirParts[i],
+				RelPath: parentRel,
+				IsDir:   true,
+				ModDate: dirMod[dirFull],
+			}
+		}
+
+		relDir := "/"
+		if len(dirParts) > 0 {
+			relDir = "/" + strings.Join(dirParts, "/") + "/"
+		}
+		modUnix := modOf(o)
+
+		f := &catalog.File{
+			Name:       name,
+			Size:       o.Size,
+			RelPath:    relDir,
+			IsDir:      false,
+			ModDate:    modUnix,
+			ETag:       strings.Trim(o.ETag, "\""),
+			StorageKey: o.Key,
+		}
+		if metaObj, hasMeta := shadowKeys[o.Key]; hasMeta && metaObj.Size < 65536 {
+			cleanMetaETag := strings.Trim(metaObj.ETag, "\"")
+			var reused bool
+			if prevSnap != nil {
+				if prev, ok := prevSnap.Get(f.RelativePath()); ok && prev.Meta != nil && prev.MetaETag != "" && prev.MetaETag == cleanMetaETag {
+					f.Meta = prev.Meta
+					f.MetaETag = cleanMetaETag
+					reused = true
+				}
+			}
+			if !reused {
+				if meta, err := s3s.fetchShadowMeta(ctx, metaObj.Key); err == nil {
+					f.Meta = meta
+					f.MetaETag = cleanMetaETag
+				}
+			}
+		}
+		if covObj, hasCov := coverKeys[o.Key]; hasCov {
+			f.CoverFile = &catalog.File{
+				Name:        name + catalog.CoverSidecarSuffix,
+				Size:        covObj.Size,
+				RelPath:     relDir,
+				ContentType: "image/jpeg",
+				ModDate:     modOf(covObj),
+				ETag:        strings.Trim(covObj.ETag, "\""),
+				StorageKey:  covObj.Key,
+			}
+		}
+		ch <- f
+	}
+}
+
+func (s3s *S3Storage) fetchShadowMeta(ctx context.Context, key string) (*catalog.ShadowMeta, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3s.objectURL(key, nil), nil)
+	if err != nil {
+		return nil, err
+	}
+	s3s.signRequest(req, "")
+	resp, err := s3s.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil {
+		return nil, err
+	}
+	var m catalog.ShadowMeta
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
+func (s3s *S3Storage) Open(ctx context.Context, f *catalog.File) (io.ReadSeekCloser, error) {
+	key := f.StorageKey
+	if key == "" {
+		key = strings.TrimLeft(f.RelativePath(), "/")
+		if s3s.Prefix != "" {
+			key = s3s.Prefix + "/" + key
+		}
+	}
+
+	maxBytes := s3s.CacheMaxMB * 1024 * 1024
+	if maxBytes <= 0 {
+		maxBytes = 256 * 1024 * 1024
+	}
+	if s3s.CacheDir != "" && s3s.CacheDir != "not-set" && f.Size >= 0 && f.Size <= maxBytes {
+		if err := os.MkdirAll(s3s.CacheDir, 0o755); err == nil {
+			cacheKey := SHA256Hex([]byte(fmt.Sprintf("%s|%s|%d", key, f.ETag, f.ModDate)))
+			cachePath := filepath.Join(s3s.CacheDir, cacheKey)
+			if cf, err := os.Open(cachePath); err == nil {
+				return cf, nil
+			}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, s3s.objectURL(key, nil), nil)
+			if err == nil {
+				s3s.signRequest(req, "")
+				if resp, err := s3s.httpClient().Do(req); err == nil && resp.StatusCode == http.StatusOK {
+					tmpPath := cachePath + ".tmp." + fmt.Sprint(time.Now().UnixNano())
+					if tf, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600); err == nil {
+						if _, copyErr := io.Copy(tf, resp.Body); copyErr == nil {
+							tf.Close()
+							resp.Body.Close()
+							_ = os.Rename(tmpPath, cachePath)
+							if cf, err := os.Open(cachePath); err == nil {
+								return cf, nil
+							}
+						} else {
+							tf.Close()
+							_ = os.Remove(tmpPath)
+						}
+					}
+					resp.Body.Close()
+				} else if resp != nil {
+					resp.Body.Close()
+				}
+			}
+		}
+	}
+
+	return &s3RangeReadSeeker{
+		ctx:  ctx,
+		s3s:  s3s,
+		key:  key,
+		size: f.Size,
+	}, nil
+}
+
+type s3RangeReadSeeker struct {
+	ctx    context.Context
+	s3s    *S3Storage
+	key    string
+	size   int64
+	offset int64
+	body   io.ReadCloser
+}
+
+func (r *s3RangeReadSeeker) Read(p []byte) (int, error) {
+	if r.offset >= r.size {
+		return 0, io.EOF
+	}
+	if r.body == nil {
+		req, err := http.NewRequestWithContext(r.ctx, http.MethodGet, r.s3s.objectURL(r.key, nil), nil)
+		if err != nil {
+			return 0, err
+		}
+		if r.offset > 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", r.offset))
+		}
+		r.s3s.signRequest(req, "")
+		resp, err := r.s3s.httpClient().Do(req)
+		if err != nil {
+			return 0, err
+		}
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			resp.Body.Close()
+			return 0, fmt.Errorf("s3 upstream status %d", resp.StatusCode)
+		}
+		if resp.StatusCode == http.StatusOK && r.offset > 0 {
+			if _, err := io.CopyN(io.Discard, resp.Body, r.offset); err != nil {
+				resp.Body.Close()
+				return 0, err
+			}
+		}
+		r.body = resp.Body
+	}
+	n, err := r.body.Read(p)
+	r.offset += int64(n)
+	if errors.Is(err, io.EOF) && r.body != nil {
+		r.body.Close()
+		r.body = nil
+	}
+	return n, err
+}
+
+func (r *s3RangeReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	var next int64
+	switch whence {
+	case io.SeekStart:
+		next = offset
+	case io.SeekCurrent:
+		next = r.offset + offset
+	case io.SeekEnd:
+		next = r.size + offset
+	default:
+		return r.offset, errors.New("invalid whence")
+	}
+	if next < 0 {
+		return r.offset, errors.New("negative seek position")
+	}
+	if next != r.offset && r.body != nil {
+		r.body.Close()
+		r.body = nil
+	}
+	r.offset = next
+	return r.offset, nil
+}
+
+func (r *s3RangeReadSeeker) Close() error {
+	if r.body != nil {
+		err := r.body.Close()
+		r.body = nil
+		return err
+	}
+	return nil
+}
+
+func (s3s *S3Storage) Put(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return s3s.store(ctx, dirs, filename, r, true)
+}
+
+func (s3s *S3Storage) Create(ctx context.Context, dirs []string, filename string, r io.Reader) (string, []string, error) {
+	return s3s.store(ctx, dirs, filename, r, false)
+}
+
+func (s3s *S3Storage) store(ctx context.Context, dirs []string, filename string, r io.Reader, overwrite bool) (string, []string, error) {
+	if filename == "" || filename == "." || filename == ".." || strings.ContainsAny(filename, "/\\\x00") {
+		return "", nil, pathutil.ErrInvalidPath
+	}
+	cleanDirs := []string{}
+	for _, d := range dirs {
+		for _, seg := range strings.FieldsFunc(d, func(c rune) bool { return c == '/' || c == '\\' }) {
+			if seg == "." || seg == ".." {
+				return "", nil, pathutil.ErrInvalidPath
+			}
+			cleanDirs = append(cleanDirs, seg)
+		}
+	}
+	relParts := append(append([]string{}, cleanDirs...), filename)
+	relSlash := "/" + strings.Join(relParts, "/")
+	s3Key := strings.TrimLeft(relSlash, "/")
+	if s3s.Prefix != "" {
+		s3Key = s3s.Prefix + "/" + s3Key
+	}
+
+	const maxRAMUpload = 8 << 20
+	head, err := io.ReadAll(io.LimitReader(r, maxRAMUpload+1))
+	if err != nil {
+		return "", nil, err
+	}
+	var bodySeeker io.ReadSeeker
+	var contentLen int64
+	var payloadHash string
+	if len(head) <= maxRAMUpload {
+		bodySeeker = bytes.NewReader(head)
+		contentLen = int64(len(head))
+		payloadHash = SHA256Hex(head)
+	} else {
+		tf, err := os.CreateTemp("", "silo-s3put-*")
+		if err != nil {
+			return "", nil, err
+		}
+		defer func() {
+			tf.Close()
+			_ = os.Remove(tf.Name())
+		}()
+		h := sha256.New()
+		if _, err := tf.Write(head); err != nil {
+			return "", nil, err
+		}
+		_, _ = h.Write(head)
+		n, err := io.Copy(io.MultiWriter(tf, h), r)
+		if err != nil {
+			return "", nil, err
+		}
+		if _, err := tf.Seek(0, io.SeekStart); err != nil {
+			return "", nil, err
+		}
+		bodySeeker = tf
+		contentLen = int64(len(head)) + n
+		payloadHash = hex.EncodeToString(h.Sum(nil))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, s3s.objectURL(s3Key, nil), bodySeeker)
+	if err != nil {
+		return "", nil, err
+	}
+	req.ContentLength = contentLen
+	if !overwrite {
+		req.Header.Set("If-None-Match", "*")
+	}
+	s3s.signRequest(req, payloadHash)
+	resp, err := s3s.httpClient().Do(req)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusPreconditionFailed {
+		return "", nil, os.ErrExist
+	}
+	if resp.StatusCode >= 300 {
+		return "", nil, fmt.Errorf("s3 put failed with status %d", resp.StatusCode)
+	}
+	return relSlash, cleanDirs, nil
+}
+
+func (s3s *S3Storage) Delete(ctx context.Context, f *catalog.File) error {
+	key := f.StorageKey
+	if key == "" {
+		key = strings.TrimLeft(f.RelativePath(), "/")
+		if s3s.Prefix != "" {
+			key = s3s.Prefix + "/" + key
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s3s.objectURL(key, nil), nil)
+	if err != nil {
+		return err
+	}
+	s3s.signRequest(req, "")
+	resp, err := s3s.httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("s3 delete failed with status %d", resp.StatusCode)
+	}
+	return nil
+}

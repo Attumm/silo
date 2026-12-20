@@ -2,7 +2,9 @@ services:
   fixture-init:
     build:
       context: .
-      dockerfile: docker-test/Dockerfile.silo
+      dockerfile: Dockerfile.ffmpeg
+      args:
+        VERSION: "1.0.0-gate"
     user: "0:0"
     entrypoint: ["sh", "-c"]
     command:
@@ -148,7 +150,9 @@ services:
   silo:
     build:
       context: .
-      dockerfile: docker-test/Dockerfile.silo
+      dockerfile: Dockerfile.ffmpeg
+      args:
+        VERSION: "1.0.0-gate"
     depends_on:
       fixture-init:
         condition: service_completed_successfully
@@ -174,7 +178,9 @@ services:
   silo-s3:
     build:
       context: .
-      dockerfile: docker-test/Dockerfile.silo
+      dockerfile: Dockerfile
+      args:
+        VERSION: "1.0.0-gate"
     depends_on:
       s3-seed:
         condition: service_completed_successfully
