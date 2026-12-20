@@ -69,12 +69,42 @@ def http_get(url: str, headers: dict[str, str] | None = None, method: str = "GET
 # Pure-Python Binary Format Inspectors (Mach-O, ELF32/64, PE32+, .deb, AppImage)
 # ---------------------------------------------------------------------------
 
-def verify_macho_header(data: bytes, expected_cpu: str, label: str) -> None:
+def verify_macho_header(data: bytes, expected_cpu: str, label: str, max_minos: tuple[int, int] = (11, 0)) -> tuple[int, int, int]:
     assert len(data) > 32, f"[{label}] Binary too small"
-    magic, cputype = struct.unpack("<II", data[:8])
+    magic, cputype, _cpusubtype, _filetype, ncmds, _sizeofcmds, _flags, _reserved = struct.unpack("<IIIIIIII", data[:32])
     assert magic == 0xFEEDFACF, f"[{label}] Expected 64-bit Mach-O magic 0xFEEDFACF, got 0x{magic:08x}"
     want_cpu = 0x0100000C if expected_cpu == "arm64" else 0x01000007
     assert cputype == want_cpu, f"[{label}] Expected Mach-O cputype 0x{want_cpu:08x} ({expected_cpu}), got 0x{cputype:08x}"
+
+    # Parse Mach-O load commands to enforce macOS minimum OS target (minos <= 11.0)
+    # and system-only dylib linkage (0 /opt/homebrew or /usr/local leaks).
+    minos_ver: tuple[int, int, int] | None = None
+    off = 32
+    for _ in range(ncmds):
+        assert off + 8 <= len(data), f"[{label}] Truncated Mach-O load commands"
+        cmd, cmdsize = struct.unpack("<II", data[off : off + 8])
+        assert cmdsize >= 8 and off + cmdsize <= len(data), f"[{label}] Invalid Mach-O load command size {cmdsize}"
+        if cmd == 0x32 and cmdsize >= 24:  # LC_BUILD_VERSION
+            _platform, minos_raw, _sdk_raw, _ntools = struct.unpack("<IIII", data[off + 8 : off + 24])
+            minos_ver = (minos_raw >> 16, (minos_raw >> 8) & 0xFF, minos_raw & 0xFF)
+        elif cmd == 0x24 and cmdsize >= 16 and minos_ver is None:  # LC_VERSION_MIN_MACOSX
+            ver_raw, _sdk_raw = struct.unpack("<II", data[off + 8 : off + 16])
+            minos_ver = (ver_raw >> 16, (ver_raw >> 8) & 0xFF, ver_raw & 0xFF)
+        elif cmd in (0x0C, 0x18, 0x1F) and cmdsize > 12:  # LC_LOAD_DYLIB / WEAK / REEXPORT
+            str_off = struct.unpack("<I", data[off + 8 : off + 12])[0]
+            if off + str_off < off + cmdsize:
+                raw_path = data[off + str_off : off + cmdsize].split(b"\x00", 1)[0].decode("utf-8", "replace")
+                assert raw_path.startswith(("/System/Library/", "/usr/lib/")), (
+                    f"[{label}] Non-system macOS dylib leaked into release binary: {raw_path}"
+                )
+        off += cmdsize
+
+    assert minos_ver is not None, f"[{label}] Missing LC_BUILD_VERSION / LC_VERSION_MIN_MACOSX in Mach-O binary"
+    assert minos_ver[:2] <= max_minos, (
+        f"[{label}] Mach-O minos {minos_ver[0]}.{minos_ver[1]}.{minos_ver[2]} exceeds allowed macOS {max_minos[0]}.{max_minos[1]} floor "
+        f"(would fail with LaunchServices error -10825 on macOS < {minos_ver[0]}.{minos_ver[1]})!"
+    )
+    return minos_ver
 
 
 def verify_elf_header(data: bytes, expected_arch: str, require_static_no_interp: bool, label: str) -> None:
@@ -357,6 +387,79 @@ def verify_cli_archives(cli_dir: pathlib.Path, version: str) -> None:
 # A8..A15: Native Desktop Packages (.dmg, .exe, .deb, .AppImage)
 # ---------------------------------------------------------------------------
 
+def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, label: str) -> None:
+    """Installs Silo.app and launches it through real macOS LaunchServices (`/usr/bin/open -n`), catching error -10825 / bundle issues."""
+    with tempfile.TemporaryDirectory(prefix="silo-ls-open-") as tmp:
+        root = pathlib.Path(tmp)
+        cfg_dir = root / "cfg"
+        data_dir = root / "Data"
+        cfg_dir.mkdir()
+        data_dir.mkdir()
+        (data_dir / "installed_ok.txt").write_text("launchservices-ok", encoding="utf-8")
+
+        port = free_port()
+        (cfg_dir / "desktop.json").write_text(
+            json.dumps({"baseDir": str(data_dir), "port": port, "autoStart": True}),
+            encoding="utf-8",
+        )
+        open_cmd = [
+            "/usr/bin/open", "-n", "-g", "-j",
+            "--env", f"SILO_DESKTOP_CONFIG_DIR={cfg_dir}",
+        ]
+        if os.environ.get("SILO_DESKTOP_LIVE_WINDOW") != "1":
+            open_cmd.extend(["--env", "SILO_DESKTOP_HEADLESS=1"])
+        open_cmd.append(str(app_bundle))
+
+        res = subprocess.run(open_cmd, capture_output=True, text=True)
+        assert res.returncode == 0, (
+            f"[{label}] macOS LaunchServices `open` rejected {app_bundle} (rc={res.returncode}):\n{res.stdout}\n{res.stderr}"
+        )
+
+        launched_pid: int | None = None
+        try:
+            inst_file = cfg_dir / "desktop-instance.json"
+            deadline = time.monotonic() + 15.0
+            rec = None
+            while time.monotonic() < deadline:
+                if inst_file.is_file():
+                    try:
+                        cand = json.loads(inst_file.read_text(encoding="utf-8"))
+                        if http_get(f"{cand['controlUrl']}/api/desktop/ping")[0] == 200:
+                            rec = cand
+                            launched_pid = int(cand["pid"])
+                            break
+                    except Exception:
+                        pass
+                time.sleep(0.15)
+            assert rec is not None, f"[{label}] LaunchServices-opened Silo.app never created desktop-instance.json"
+
+            token = rec["launchUrl"].split("token=", 1)[1]
+            hdr = {"X-Silo-Desktop-Token": token, "Content-Type": "application/json"}
+            st_s, raw_s = http_get(f"{rec['controlUrl']}/api/desktop/status", headers=hdr)
+            assert st_s == 200
+            st_obj = json.loads(raw_s.decode("utf-8"))
+            assert st_obj["version"] == version and st_obj["running"] is True
+            assert b"installed_ok.txt" in http_get(f"http://127.0.0.1:{port}/list/")[1]
+
+            assert http_get(f"{rec['controlUrl']}/api/desktop/quit", headers=hdr, method="POST")[0] == 200
+            exit_deadline = time.monotonic() + 10.0
+            while launched_pid and time.monotonic() < exit_deadline:
+                try:
+                    os.kill(launched_pid, 0)
+                except ProcessLookupError:
+                    launched_pid = None
+                    break
+                time.sleep(0.1)
+            assert launched_pid is None, f"[{label}] Silo.app PID did not exit cleanly after /api/desktop/quit"
+            print(f"  [OK] [{label}] macOS LaunchServices `open -n Silo.app` install & live boot verified")
+        finally:
+            if launched_pid:
+                try:
+                    os.kill(launched_pid, 9)
+                except ProcessLookupError:
+                    pass
+
+
 def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: str) -> None:
     """Boots a native Desktop binary (macOS Silo.app or Windows .exe) in-process and tests folder hot-swap, toggles, QR SVG & quit."""
     with tempfile.TemporaryDirectory(prefix="silo-desk-smoke-") as tmp:
@@ -500,22 +603,29 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
                 app_dir = mnt_dir / "Silo.app"
                 assert app_dir.is_dir() and (mnt_dir / "Applications").is_symlink(), f"Malformed .dmg layout in {dmg_path.name}"
                 plist = plistlib.loads((app_dir / "Contents" / "Info.plist").read_bytes())
-                assert plist.get("CFBundleVersion") == version and plist.get("CFBundleShortVersionString") == version.split("-")[0], (
+                want_short_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.0"
+                assert plist.get("CFBundleVersion") == version and plist.get("CFBundleShortVersionString") == want_short_ver, (
                     f"Info.plist version mismatch: {plist}"
                 )
                 assert (app_dir / "Contents" / "Resources" / "AppIcon.icns").is_file()
 
                 macho_bin = app_dir / "Contents" / "MacOS" / "Silo"
-                verify_macho_header(macho_bin.read_bytes(), arch, dmg_path.name)
+                minos_ver = verify_macho_header(macho_bin.read_bytes(), arch, dmg_path.name)
                 subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_dir)], check=True)
                 ot = subprocess.run(["otool", "-L", str(macho_bin)], capture_output=True, text=True, check=True).stdout
                 assert "WebKit.framework" in ot and "Cocoa.framework" in ot, f"Missing WebKit/Cocoa in {dmg_path.name}:\n{ot}"
-                print(f"  [OK] {dmg_path.name:40s} ({mb:.2f} MB, codesign strict, WebKit+Cocoa, Info.plist=={version})")
+                print(
+                    f"  [OK] {dmg_path.name:40s} ({mb:.2f} MB, minos={minos_ver[0]}.{minos_ver[1]}, "
+                    f"codesign strict, WebKit+Cocoa, Info.plist=={version})"
+                )
 
                 if arch == host_arch:
                     with tempfile.TemporaryDirectory(prefix="silo-app-copy-") as app_tmp:
-                        copied_app = pathlib.Path(app_tmp) / "Silo.app"
+                        install_apps = pathlib.Path(app_tmp) / "Applications"
+                        install_apps.mkdir(parents=True, exist_ok=True)
+                        copied_app = install_apps / "Silo.app"
                         shutil.copytree(app_dir, copied_app, symlinks=True)
+                        run_macos_launchservices_open_test(copied_app, version, dmg_path.name)
                         run_headless_desktop_api_smoke(copied_app / "Contents" / "MacOS" / "Silo", version, dmg_path.name)
             finally:
                 subprocess.run(["hdiutil", "detach", "-force", str(mnt_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -540,6 +650,9 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
             verify_elf_header(elf_bin, deb_arch, require_static_no_interp=False, label=deb_p.name)
 
             # Structural AppImage Type-2 ELF64 + AI\x02 + SquashFS superblock check
+            # (Ensure +x bit is set even when downloaded via actions/download-artifact)
+            if platform.system() != "Windows":
+                app_p.chmod(app_p.stat().st_mode | 0o111)
             app_raw = app_p.read_bytes()
             verify_elf_header(app_raw, deb_arch, require_static_no_interp=False, label=app_p.name)
             assert app_raw[8:11] == b"AI\x02", f"Missing AppImage Type-2 AI\\x02 magic in {app_p.name}"
@@ -733,6 +846,8 @@ def main() -> None:
     parser.add_argument("--version", default=default_ver, help="Version stamp for built artifacts")
     parser.add_argument("--skip-docker", action="store_true", help="Skip Docker-dependent checks")
     parser.add_argument("--verify-combined-dir", default="", help="Verify a pre-assembled 15-artifact release folder")
+    parser.add_argument("--verify-cli-dir", default="", help="Verify pre-built CLI archives in this directory without rebuilding")
+    parser.add_argument("--verify-desktop-dir", default="", help="Verify pre-built Desktop installers in this directory without rebuilding")
     parser.add_argument("--export-artifacts-dir", default="", help="Optional directory to export built CLI + Desktop artifacts")
     args = parser.parse_args()
 
@@ -741,6 +856,16 @@ def main() -> None:
     if args.verify_combined_dir:
         comb = pathlib.Path(args.verify_combined_dir).resolve()
         verify_manifests_and_docs_parity(comb, ver, combined_dir=comb)
+        return
+
+    if args.verify_cli_dir or args.verify_desktop_dir:
+        if args.verify_cli_dir:
+            verify_cli_archives(pathlib.Path(args.verify_cli_dir).resolve(), ver)
+        if args.verify_desktop_dir:
+            verify_desktop_artifacts(pathlib.Path(args.verify_desktop_dir).resolve(), ver, skip_docker=args.skip_docker)
+        print("\n==================================================================")
+        print(f"PRE-RELEASE INSTALLABILITY & LAUNCH VERIFICATION PASSED (v{ver})!")
+        print("==================================================================", flush=True)
         return
 
     with tempfile.TemporaryDirectory(prefix="silo-gate4-") as work_tmp:

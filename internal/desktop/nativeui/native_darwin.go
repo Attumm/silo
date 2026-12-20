@@ -3,8 +3,8 @@
 package nativeui
 
 /*
-#cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=11.0 -Wunguarded-availability -Werror=unguarded-availability
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -mmacosx-version-min=11.0
 
 #include <stdlib.h>
 

@@ -144,9 +144,97 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  test-install-macos:
+    name: "Verify Pre-Release Install & Launch on macOS 15 (.dmg LaunchServices open + minos<=11.0 + CLI)"
+    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download built CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-release-assets
+          path: prebuilt/cli
+
+      - name: Download built macOS .dmg installers
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-macos
+          path: prebuilt/desktop
+
+      - name: Download built Windows & Linux Desktop installers
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: prebuilt/desktop
+
+      - name: Mount .dmg, verify minos<=11.0, install & open Silo.app via LaunchServices on macOS 15
+        run: |
+          python3 scripts/e2e_artifacts.py \
+            --skip-docker \
+            --version "${{ needs.build-binaries.outputs.version }}" \
+            --verify-cli-dir prebuilt/cli \
+            --verify-desktop-dir prebuilt/desktop
+
+  test-install-linux:
+    name: "Verify Pre-Release Install & Launch on Linux (.deb dpkg -i + .AppImage Xvfb/WebKit2GTK + CLI)"
+    needs: [build-binaries, build-desktop-linux-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install ffmpeg for CLI security/enrich CUJs
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Download built CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-release-assets
+          path: prebuilt/cli
+
+      - name: Download built Linux & Windows Desktop installers
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: prebuilt/desktop
+
+      - name: Install .deb, launch .AppImage under Xvfb + WebKit2GTK + Playwright & test unpacked CLI
+        run: |
+          chmod +x prebuilt/desktop/*.AppImage
+          python3 scripts/e2e_artifacts.py \
+            --version "${{ needs.build-binaries.outputs.version }}" \
+            --verify-cli-dir prebuilt/cli \
+            --verify-desktop-dir prebuilt/desktop
+
+  test-install-windows:
+    name: "Verify Pre-Release Install & Launch on Windows (.exe Desktop + .zip CLI)"
+    needs: [build-binaries, build-desktop-linux-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download built CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-release-assets
+          path: prebuilt/cli
+
+      - name: Download built Windows & Linux Desktop installers
+        uses: actions/download-artifact@v4
+        with:
+          name: silo-desktop-lw
+          path: prebuilt/desktop
+
+      - name: Launch pre-built Windows .exe Desktop app & unpacked .zip CLI on Windows
+        run: python scripts/e2e_artifacts.py --skip-docker --version "${{ needs.build-binaries.outputs.version }}" --verify-cli-dir prebuilt/cli --verify-desktop-dir prebuilt/desktop
+
   publish-github-release:
     name: "Publish GitHub Release & SLSA Provenance"
-    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
+    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows, test-install-macos, test-install-linux, test-install-windows]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -154,6 +242,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Download CLI release assets
         uses: actions/download-artifact@v4
         with:
@@ -172,12 +263,16 @@ jobs:
           name: silo-desktop-lw
           path: release-assets
 
-      - name: Regenerate combined SHA256SUMS across CLI + Desktop installers
+      - name: Regenerate combined SHA256SUMS & verify all 15 release assets match docs.js
         run: |
           cd release-assets
           rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
           sha256sum -c SHA256SUMS
+          cd ..
+          python3 scripts/e2e_artifacts.py \
+            --version "${{ needs.build-binaries.outputs.version }}" \
+            --verify-combined-dir release-assets
 
       - name: Generate SLSA Build Provenance Attestations
         uses: actions/attest-build-provenance@v4
@@ -199,7 +294,7 @@ jobs:
 
   publish-nightly-release:
     name: "Publish Rolling Main Artifacts (nightly GitHub Pre-Release)"
-    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
+    needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows, test-install-macos, test-install-linux, test-install-windows]
     if: >-
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main'
@@ -207,6 +302,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Download CLI release assets
         uses: actions/download-artifact@v4
         with:
@@ -225,12 +323,16 @@ jobs:
           name: silo-desktop-lw
           path: release-assets
 
-      - name: Regenerate combined SHA256SUMS across CLI + Desktop installers
+      - name: Regenerate combined SHA256SUMS & verify all 15 release assets match docs.js
         run: |
           cd release-assets
           rm -f SHA256SUMS
-          sha256sum * > SHA256SUMS
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
           sha256sum -c SHA256SUMS
+          cd ..
+          python3 scripts/e2e_artifacts.py \
+            --version "${{ needs.build-binaries.outputs.version }}" \
+            --verify-combined-dir release-assets
 
       - name: Upsert rolling nightly GitHub Pre-Release
         env:
@@ -257,7 +359,7 @@ jobs:
 
   publish-containers:
     name: "Publish Multi-Arch Containers (GHCR & Optional Docker Hub)"
-    needs: [build-binaries]
+    needs: [build-binaries, test-install-macos, test-install-linux, test-install-windows]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

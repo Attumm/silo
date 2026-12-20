@@ -84,10 +84,31 @@ jobs:
       - name: Run Gate 4 Windows PE32+ GUI/CUI Headers & Live Execution E2E
         run: python scripts/e2e_artifacts.py --skip-docker
 
+  artifact-gate-macos-15-install:
+    name: "Gate 4 (macOS 15 Older-OS Install): Mount macos-latest .dmg & Launch via LaunchServices"
+    runs-on: macos-15
+    needs: [artifact-gate-linux, artifact-gate-macos]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate4-linux-artifacts
+          path: prebuilt
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate4-macos-dmgs
+          path: prebuilt
+      - name: Install & Open macos-latest .dmg on macOS 15 Sequoia via LaunchServices
+        run: |
+          python3 scripts/e2e_artifacts.py \
+            --skip-docker \
+            --verify-cli-dir prebuilt \
+            --verify-desktop-dir prebuilt
+
   artifact-gate-combined-parity:
     name: "Gate 4 (Combined 15-Asset Release): SHA256SUMS, Store Manifests & docs.js 1-to-1 Parity"
     runs-on: ubuntu-latest
-    needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-windows]
+    needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-macos-15-install, artifact-gate-windows]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4

@@ -486,13 +486,13 @@ func absFloat(v float64) float64 {
 	return v
 }
 
-func queryRegString(root syscall.Handle, subKey, valName string) string {
+func queryRegStringWithAccess(root syscall.Handle, subKey, valName string, extraAccess uintptr) string {
 	var hKey syscall.Handle
 	subPtr, err := syscall.UTF16PtrFromString(subKey)
 	if err != nil {
 		return ""
 	}
-	r0, _, _ := procRegOpenKeyExW.Call(uintptr(root), uintptr(unsafe.Pointer(subPtr)), 0, 0x20019, uintptr(unsafe.Pointer(&hKey)))
+	r0, _, _ := procRegOpenKeyExW.Call(uintptr(root), uintptr(unsafe.Pointer(subPtr)), 0, 0x20019|extraAccess, uintptr(unsafe.Pointer(&hKey)))
 	if r0 != 0 {
 		return ""
 	}
@@ -523,18 +523,46 @@ func locateEmbeddedWebView2DLL() string {
 	} else if runtime.GOARCH == "386" {
 		archDir = "x86"
 	}
+	if customDir := os.Getenv("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"); customDir != "" {
+		dll := filepath.Join(customDir, "EBWebView", archDir, "EmbeddedBrowserWebView.dll")
+		if st, err := os.Stat(dll); err == nil && !st.IsDir() {
+			return dll
+		}
+	}
 	clientGUID := `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
-	regPaths := []struct {
-		root syscall.Handle
-		path string
+	const keyWow6432Key = 0x0200
+	statePaths := []struct {
+		root   syscall.Handle
+		path   string
+		access uintptr
 	}{
-		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + clientGUID},
-		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + clientGUID},
-		{syscall.HKEY_CURRENT_USER, `Software\Microsoft\EdgeUpdate\Clients\` + clientGUID},
+		{syscall.HKEY_CURRENT_USER, `Software\Microsoft\EdgeUpdate\ClientState\` + clientGUID, 0},
+		{syscall.HKEY_CURRENT_USER, `Software\Microsoft\EdgeUpdate\ClientState\` + clientGUID, keyWow6432Key},
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\ClientState\` + clientGUID, 0},
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\ClientState\` + clientGUID, keyWow6432Key},
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\ClientState\` + clientGUID, 0},
+	}
+	for _, sp := range statePaths {
+		if ebDir := queryRegStringWithAccess(sp.root, sp.path, "EBWebView", sp.access); ebDir != "" {
+			dll := filepath.Join(ebDir, "EBWebView", archDir, "EmbeddedBrowserWebView.dll")
+			if st, err := os.Stat(dll); err == nil && !st.IsDir() {
+				return dll
+			}
+		}
+	}
+	regPaths := []struct {
+		root   syscall.Handle
+		path   string
+		access uintptr
+	}{
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + clientGUID, 0},
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + clientGUID, keyWow6432Key},
+		{syscall.HKEY_LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + clientGUID, 0},
+		{syscall.HKEY_CURRENT_USER, `Software\Microsoft\EdgeUpdate\Clients\` + clientGUID, 0},
 	}
 	for _, rp := range regPaths {
-		loc := queryRegString(rp.root, rp.path, "location")
-		pv := queryRegString(rp.root, rp.path, "pv")
+		loc := queryRegStringWithAccess(rp.root, rp.path, "location", rp.access)
+		pv := queryRegStringWithAccess(rp.root, rp.path, "pv", rp.access)
 		if loc != "" && pv != "" && pv != "0.0.0.0" {
 			dll := filepath.Join(loc, pv, "EBWebView", archDir, "EmbeddedBrowserWebView.dll")
 			if st, err := os.Stat(dll); err == nil && !st.IsDir() {
