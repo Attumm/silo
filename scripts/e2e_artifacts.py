@@ -650,6 +650,9 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
             verify_elf_header(elf_bin, deb_arch, require_static_no_interp=False, label=deb_p.name)
 
             # Structural AppImage Type-2 ELF64 + AI\x02 + SquashFS superblock check
+            # (Ensure +x bit is set even when downloaded via actions/download-artifact)
+            if platform.system() != "Windows":
+                app_p.chmod(app_p.stat().st_mode | 0o111)
             app_raw = app_p.read_bytes()
             verify_elf_header(app_raw, deb_arch, require_static_no_interp=False, label=app_p.name)
             assert app_raw[8:11] == b"AI\x02", f"Missing AppImage Type-2 AI\\x02 magic in {app_p.name}"

@@ -203,6 +203,7 @@ jobs:
 
       - name: Install .deb, launch .AppImage under Xvfb + WebKit2GTK + Playwright & test unpacked CLI
         run: |
+          chmod +x prebuilt/desktop/*.AppImage
           python3 scripts/e2e_artifacts.py \
             --version "${{ needs.build-binaries.outputs.version }}" \
             --verify-cli-dir prebuilt/cli \
