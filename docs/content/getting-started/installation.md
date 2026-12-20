@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh
 To install into `~/.local/bin` without `sudo`, or pin a version:
 
 ```bash
-SILO_VERSION=v1.0.0 INSTALL_DIR="$HOME/.local/bin" \
+SILO_VERSION=v1.0.1 INSTALL_DIR="$HOME/.local/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh)"
 ```
 

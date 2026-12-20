@@ -264,7 +264,7 @@
     state.status = st;
     var cfg = st.config;
 
-    $("versionLabel").textContent = "v" + (st.version || "1.0.0") + (st.os === "darwin" ? " · Menu Bar Active" : " · Tray Active");
+    $("versionLabel").textContent = "v" + (st.version || "1.0.1") + (st.os === "darwin" ? " · Menu Bar Active" : " · Tray Active");
 
     var dot = $("statusDot");
     var head = $("statusHeadline");

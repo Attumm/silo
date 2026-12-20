@@ -61,6 +61,9 @@ func DecodeSubPath(r *http.Request, mountPrefix string) (string, error) {
 
 func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 	if s.Cfg.Get("webdav") != "true" {
+		if r.Body != nil && r.ContentLength >= 0 && r.ContentLength <= 64<<10 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -101,6 +104,9 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		s.StreamFile(w, r, f)
 	default:
+		if r.Body != nil && r.ContentLength >= 0 && r.ContentLength <= 64<<10 {
+			_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+		}
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }

@@ -170,7 +170,15 @@ jobs:
           name: silo-desktop-lw
           path: prebuilt/desktop
 
-      - name: Mount .dmg, verify minos<=11.0, install & open Silo.app via LaunchServices on macOS 15
+      - name: Ensure Rosetta 2 is installed for Intel (amd64) .dmg live verification on macOS 15
+        run: |
+          if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
+            sudo softwareupdate --install-rosetta --agree-to-license || true
+          fi
+
+      - name: Mount .dmg, verify minos<=11.0, install & open Silo.app (arm64 + amd64) via LaunchServices + WKWebView on macOS 15
+        env:
+          SILO_DESKTOP_LIVE_WINDOW: "1"
         run: |
           python3 scripts/e2e_artifacts.py \
             --skip-docker \
@@ -229,7 +237,9 @@ jobs:
           name: silo-desktop-lw
           path: prebuilt/desktop
 
-      - name: Launch pre-built Windows .exe Desktop app & unpacked .zip CLI on Windows
+      - name: Launch pre-built Windows .exe Desktop app (real Win32 + WebView2) & unpacked .zip CLI on Windows
+        env:
+          SILO_DESKTOP_LIVE_WINDOW: "1"
         run: python scripts/e2e_artifacts.py --skip-docker --version "${{ needs.build-binaries.outputs.version }}" --verify-cli-dir prebuilt/cli --verify-desktop-dir prebuilt/desktop
 
   publish-github-release:
@@ -432,7 +442,7 @@ jobs:
 
   publish-package-stores:
     name: "Publish Package Stores (Homebrew Tap & Scoop Bucket)"
-    needs: [publish-github-release]
+    needs: [build-binaries, publish-github-release]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

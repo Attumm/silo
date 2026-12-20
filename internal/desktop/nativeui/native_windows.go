@@ -37,9 +37,10 @@ const (
 	wsVisible          = 0x10000000
 	cwUseDefault       = ^uintptr(0x7fffffff)
 
-	swHide    = 0
-	swShow    = 5
-	swRestore = 9
+	swHide           = 0
+	swShow           = 5
+	swShowNoActivate = 4
+	swRestore        = 9
 
 	nimAdd     = 0x00000000
 	nimModify  = 0x00000001
@@ -651,6 +652,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		Release:        release,
 		Invoke: syscall.NewCallback(func(this, hr uintptr, ctl *iCoreWebView2Controller) uintptr {
 			if int32(hr) < 0 || ctl == nil {
+				if winCb != nil {
+					_ = os.WriteFile(filepath.Join(winCb.ConfigDir(), "webview2-error.txt"), []byte(fmt.Sprintf("CreateCoreWebView2Controller failed: HRESULT 0x%08X", uint32(hr))), 0o600)
+				}
 				return 0
 			}
 			syscall.SyscallN(ctl.vtbl.AddRef, uintptr(unsafe.Pointer(ctl)))
@@ -682,6 +686,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		Release:        release,
 		Invoke: syscall.NewCallback(func(this, hr uintptr, env *iCoreWebView2Environment) uintptr {
 			if int32(hr) < 0 || env == nil {
+				if winCb != nil {
+					_ = os.WriteFile(filepath.Join(winCb.ConfigDir(), "webview2-error.txt"), []byte(fmt.Sprintf("CreateCoreWebView2Environment failed: HRESULT 0x%08X", uint32(hr))), 0o600)
+				}
 				return 0
 			}
 			syscall.SyscallN(env.vtbl.CreateCoreWebView2Controller, uintptr(unsafe.Pointer(env)), hwnd, uintptr(unsafe.Pointer(ctlCallbackHold)))
@@ -701,6 +708,10 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 	userDataDir := filepath.Join(cfgDir, "WebView2Data")
 	_ = os.MkdirAll(userDataDir, 0o700)
 
+	if os.Getenv("CI") != "" && os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
+		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--no-sandbox --disable-gpu")
+	}
+
 	hr, _, _ := createProc.Call(
 		1,
 		0,
@@ -709,6 +720,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		uintptr(unsafe.Pointer(envCallbackHold)),
 	)
 	if int32(hr) < 0 {
+		if cfgDir != "" {
+			_ = os.WriteFile(filepath.Join(cfgDir, "webview2-error.txt"), []byte(fmt.Sprintf("CreateWebViewEnvironmentWithOptionsInternal sync call failed: HRESULT 0x%08X (dll=%s)", uint32(hr), dllPath)), 0o600)
+		}
 		return fmt.Errorf("CreateWebViewEnvironmentWithOptionsInternal failed (HRESULT 0x%X)", uint32(hr))
 	}
 	return nil
@@ -911,6 +925,7 @@ func siloWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
+		winHwnd.Store(0)
 		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&winNotifyData)))
 		if winOnExit != nil {
 			fn := winOnExit
@@ -960,11 +975,17 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
+	winStyle := uintptr(wsOverlappedWindow | wsVisible)
+	showCmd := uintptr(swShow)
+	if os.Getenv("SILO_DESKTOP_BACKGROUND") == "1" {
+		showCmd = uintptr(swShowNoActivate)
+	}
+
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(clsName)),
 		uintptr(unsafe.Pointer(utf16Ptr("Silo"))),
-		wsOverlappedWindow|wsVisible,
+		winStyle,
 		cwUseDefault, cwUseDefault, 1260, 820,
 		0, 0, hInst, 0,
 	)
@@ -987,7 +1008,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&winNotifyData)))
 	refreshWinTrayTooltip(hwnd)
 
-	procShowWindow.Call(hwnd, swShow)
+	procShowWindow.Call(hwnd, showCmd)
 	procUpdateWindow.Call(hwnd)
 
 	go func() {
@@ -996,7 +1017,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	}()
 
 	if err := initWebView2InWindow(hwnd, launchURL); err != nil {
-		if os.Getenv("SILO_DESKTOP_NO_MODAL_ERR") != "1" {
+		if os.Getenv("SILO_DESKTOP_NO_MODAL_ERR") != "1" && os.Getenv("SILO_DESKTOP_BACKGROUND") != "1" && os.Getenv("CI") == "" {
 			msg := "Microsoft Edge WebView2 Runtime is required to display the Silo desktop window.\n\nInstall WebView2 Runtime from:\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703"
 			procMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(utf16Ptr(msg))), uintptr(unsafe.Pointer(utf16Ptr("Silo — WebView2 Required"))), 0x00000030)
 		}

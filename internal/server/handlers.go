@@ -43,6 +43,12 @@ func ErrorResponse(w http.ResponseWriter, reason string, httpStatus int) {
 	json.NewEncoder(w).Encode(catalog.ErrorMsg{Error: "Error", Reason: reason, HTTPStatus: httpStatus})
 }
 
+func drainSmallUnreadBody(r *http.Request) {
+	if r != nil && r.Body != nil && r.ContentLength >= 0 && r.ContentLength <= 64<<10 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+	}
+}
+
 func (s *Server) checkAPIKey(w http.ResponseWriter, r *http.Request) bool {
 	apiKey := s.Cfg.Get("apikey")
 	if apiKey != "" && apiKey != "not-set" {
@@ -53,6 +59,7 @@ func (s *Server) checkAPIKey(w http.ResponseWriter, r *http.Request) bool {
 			}
 		}
 		if !pathutil.SecretEqual(got, apiKey) {
+			drainSmallUnreadBody(r)
 			ErrorResponse(w, "Unauthorized", http.StatusUnauthorized)
 			return false
 		}
@@ -62,6 +69,7 @@ func (s *Server) checkAPIKey(w http.ResponseWriter, r *http.Request) bool {
 
 func (s *Server) checkWriteAccess(w http.ResponseWriter, r *http.Request) bool {
 	if s.Cfg.Get("readonly") == "true" {
+		drainSmallUnreadBody(r)
 		ErrorResponse(w, "Server is in read-only mode", http.StatusForbidden)
 		return false
 	}

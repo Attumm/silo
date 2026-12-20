@@ -92,7 +92,7 @@ def make_macos_icns(png_256: bytes) -> bytes:
 
 
 def make_macos_info_plist(version: str) -> bytes:
-    clean_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.0"
+    clean_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.1"
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -269,7 +269,7 @@ def _ar_member(name: str, data: bytes) -> bytes:
 
 
 def write_debian_package(deb_path: pathlib.Path, version: str, deb_arch: str, bin_bytes: bytes, desktop_bytes: bytes, svg_bytes: bytes, png_bytes: bytes) -> None:
-    deb_ver = version if version and version[0].isdigit() else f"1.0.0~{version}"
+    deb_ver = version if version and version[0].isdigit() else f"1.0.1~{version}"
     installed_kb = max(1, (len(bin_bytes) + len(svg_bytes) + len(png_bytes)) // 1024)
     control = f"""Package: silo-desktop
 Version: {deb_ver}

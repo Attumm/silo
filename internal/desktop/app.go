@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Attumm/silo/internal/catalog"
@@ -94,26 +95,30 @@ type DesktopDirsResponse struct {
 }
 
 type DesktopStatusResponse struct {
-	Version       string            `json:"version"`
-	OS            string            `json:"os"`
-	NativeWebView bool              `json:"nativeWebView"`
-	InProcess     bool              `json:"inProcess"`
-	Config        DesktopConfig     `json:"config"`
-	Running       bool              `json:"running"`
-	PID           int               `json:"pid"`
-	StateSeq      uint64            `json:"stateSeq"`
-	LastError     string            `json:"lastError,omitempty"`
-	ServerURL     string            `json:"serverUrl"`
-	LANURL        string            `json:"lanUrl,omitempty"`
-	LANIP         string            `json:"lanIp,omitempty"`
-	WiFiQRURL     string            `json:"wifiQrUrl"`
-	HasFFmpeg     bool              `json:"hasFfmpeg"`
-	HasFFprobe    bool              `json:"hasFfprobe"`
-	NativePicker  bool              `json:"nativePicker"`
-	QuickDirs     []DesktopQuickDir `json:"quickDirs"`
-	Health        map[string]any    `json:"health,omitempty"`
-	CLIPreview    string            `json:"cliPreview"`
-	Logs          []string          `json:"logs"`
+	Version              string            `json:"version"`
+	OS                   string            `json:"os"`
+	NativeWebView        bool              `json:"nativeWebView"`
+	UIMode               string            `json:"uiMode"`
+	UIClientRequests     uint64            `json:"uiClientRequests"`
+	WebViewSessionActive bool              `json:"webViewSessionActive"`
+	LastUIUserAgent      string            `json:"lastUiUserAgent,omitempty"`
+	InProcess            bool              `json:"inProcess"`
+	Config               DesktopConfig     `json:"config"`
+	Running              bool              `json:"running"`
+	PID                  int               `json:"pid"`
+	StateSeq             uint64            `json:"stateSeq"`
+	LastError            string            `json:"lastError,omitempty"`
+	ServerURL            string            `json:"serverUrl"`
+	LANURL               string            `json:"lanUrl,omitempty"`
+	LANIP                string            `json:"lanIp,omitempty"`
+	WiFiQRURL            string            `json:"wifiQrUrl"`
+	HasFFmpeg            bool              `json:"hasFfmpeg"`
+	HasFFprobe           bool              `json:"hasFfprobe"`
+	NativePicker         bool              `json:"nativePicker"`
+	QuickDirs            []DesktopQuickDir `json:"quickDirs"`
+	Health               map[string]any    `json:"health,omitempty"`
+	CLIPreview           string            `json:"cliPreview"`
+	Logs                 []string          `json:"logs"`
 }
 
 type desktopInstanceRecord struct {
@@ -168,27 +173,31 @@ func (r *desktopLogRing) Addf(format string, args ...any) {
 // desktopServer runs silo 100% in-process (same Go process, zero child processes)
 // with zero package-level globals and exposes the authenticated loopback control plane.
 type desktopServer struct {
-	mu           sync.Mutex
-	configDir    string
-	token        string
-	controlPort  int
-	cfg          DesktopConfig
-	settings     *config.Settings
-	cat          *catalog.CacheFiles
-	syncer       *syncer.Syncer
-	srv          *server.Server
-	running      bool
-	activeAddr   string
-	activeBase   string
-	activeDLNA   string
-	httpSrv      *http.Server
-	dlnaCancel   context.CancelFunc
-	dlnaDone     <-chan struct{}
-	stateSeq     uint64
-	lastError    string
-	logs         *desktopLogRing
-	quitFn       func()
-	folderPicker func(initialDir string) (path string, cancelled bool, supported bool, err error)
+	mu                   sync.Mutex
+	configDir            string
+	token                string
+	controlPort          int
+	cfg                  DesktopConfig
+	settings             *config.Settings
+	cat                  *catalog.CacheFiles
+	syncer               *syncer.Syncer
+	srv                  *server.Server
+	running              bool
+	activeAddr           string
+	activeBase           string
+	activeDLNA           string
+	httpSrv              *http.Server
+	dlnaCancel           context.CancelFunc
+	dlnaDone             <-chan struct{}
+	stateSeq             uint64
+	lastError            string
+	uiMode               string
+	uiClientRequests     atomic.Uint64
+	webViewSessionActive atomic.Bool
+	lastUIUserAgent      atomic.Value
+	logs                 *desktopLogRing
+	quitFn               func()
+	folderPicker         func(initialDir string) (path string, cancelled bool, supported bool, err error)
 }
 
 func defaultDesktopBaseDir() string {
@@ -420,6 +429,10 @@ func newDesktopServer(configDir string, quitFn func()) (*desktopServer, error) {
 	syn.SetPaused(!savedCfg.AutoStart)
 	srv := server.New(settings, cat, store)
 
+	uiMode := "headless"
+	if nativeui.HasEmbeddedWebView() && os.Getenv("SILO_DESKTOP_HEADLESS") != "1" {
+		uiMode = "native-webview"
+	}
 	ds := &desktopServer{
 		configDir: configDir,
 		token:     tok,
@@ -428,6 +441,7 @@ func newDesktopServer(configDir string, quitFn func()) (*desktopServer, error) {
 		cat:       cat,
 		syncer:    syn,
 		srv:       srv,
+		uiMode:    uiMode,
 		logs:      newDesktopLogRing(140),
 		quitFn:    quitFn,
 	}
@@ -825,27 +839,43 @@ func (d *desktopServer) buildStatus() DesktopStatusResponse {
 		health = d.inProcessHealthMap()
 	}
 
+	lastUA, _ := d.lastUIUserAgent.Load().(string)
+
 	return DesktopStatusResponse{
-		Version:       config.Version(),
-		OS:            runtime.GOOS,
-		NativeWebView: nativeui.HasEmbeddedWebView(),
-		InProcess:     true,
-		Config:        cfg,
-		Running:       running,
-		PID:           os.Getpid(),
-		StateSeq:      seq,
-		LastError:     lastErr,
-		ServerURL:     serverURL,
-		LANURL:        lanURL,
-		LANIP:         lanIP,
-		WiFiQRURL:     qrTarget,
-		HasFFmpeg:     config.HasFFmpeg(),
-		HasFFprobe:    config.HasFFprobe(),
-		NativePicker:  nativeui.PickerAvailable(d),
-		QuickDirs:     discoverQuickDirs(),
-		Health:        health,
-		CLIPreview:    formatCLIPreview(cfg),
-		Logs:          d.logs.Snapshot(),
+		Version:              config.Version(),
+		OS:                   runtime.GOOS,
+		NativeWebView:        nativeui.HasEmbeddedWebView(),
+		UIMode:               d.uiMode,
+		UIClientRequests:     d.uiClientRequests.Load(),
+		WebViewSessionActive: d.webViewSessionActive.Load(),
+		LastUIUserAgent:      lastUA,
+		InProcess:            true,
+		Config:               cfg,
+		Running:              running,
+		PID:                  os.Getpid(),
+		StateSeq:             seq,
+		LastError:            lastErr,
+		ServerURL:            serverURL,
+		LANURL:               lanURL,
+		LANIP:                lanIP,
+		WiFiQRURL:            qrTarget,
+		HasFFmpeg:            config.HasFFmpeg(),
+		HasFFprobe:           config.HasFFprobe(),
+		NativePicker:         nativeui.PickerAvailable(d),
+		QuickDirs:            discoverQuickDirs(),
+		Health:               health,
+		CLIPreview:           formatCLIPreview(cfg),
+		Logs:                 d.logs.Snapshot(),
+	}
+}
+
+func (d *desktopServer) recordBrowserUIClientRequest(r *http.Request) {
+	if c, err := r.Cookie(desktopSessionCookie); err == nil && pathutil.SecretEqual(c.Value, d.token) {
+		d.uiClientRequests.Add(1)
+		d.webViewSessionActive.Store(true)
+		if ua := strings.TrimSpace(r.Header.Get("User-Agent")); ua != "" {
+			d.lastUIUserAgent.Store(ua)
+		}
 	}
 }
 
@@ -921,10 +951,12 @@ func (d *desktopServer) handler() http.Handler {
 	}
 
 	mux.HandleFunc("/api/desktop/status", requireAuth(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		d.recordBrowserUIClientRequest(r)
 		writeDesktopJSON(w, http.StatusOK, d.buildStatus())
 	}))
 
 	mux.HandleFunc("/api/desktop/qr.svg", requireAuth(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		d.recordBrowserUIClientRequest(r)
 		target := strings.TrimSpace(r.URL.Query().Get("text"))
 		if target == "" {
 			st := d.buildStatus()
@@ -1141,6 +1173,7 @@ func (d *desktopServer) handler() http.Handler {
 			http.Error(w, "Silo Desktop: unauthorized session.", http.StatusUnauthorized)
 			return
 		}
+		d.recordBrowserUIClientRequest(r)
 		w.Header().Set("Cache-Control", "no-store")
 		staticServer.ServeHTTP(w, r)
 	})
