@@ -74,7 +74,7 @@
 
 | Region | Width | Contents |
 |---|---|---|
-| **Control sidebar** | 260px fixed | **Choose Folder…** (full-width amber button, opens the native folder picker: NSOpenPanel / IFileDialog / GTK portal). Below it, the selected path (monospace, middle-truncated, full path in a tooltip), the **Running** status pill and the *Sharing* toggles (Web UI, DLNA / Smart TV, WebDAV, Podcast RSS, OPDS e-books, S3 API). Pinned to the bottom: Wi-Fi QR code, **Open in Browser** and **Mount in Finder** ("Map in Explorer" on Windows). |
+| **Control sidebar** | 300px fixed, 24px padding | **Choose Folder…** (full-width amber button, opens the native folder picker: NSOpenPanel / IFileDialog / GTK portal). Below it, the selected path (monospace, middle-truncated, full path in a tooltip), the **Running** status pill and the *Sharing* toggles (Web UI, DLNA / Smart TV, WebDAV, Podcast RSS, OPDS e-books, S3 API). Pinned to the bottom: the **"Connect a phone" card** (see below). |
 | **File explorer (main)** | flexible, about 75%, at least 480px | Clickable breadcrumb, **Search files** (⌘F), grid/list switch. Columns: Name, Kind, Size, Modified (sortable). One type icon per row. Double-click opens a folder; Enter/Space opens the preview. |
 | **Preview pane** | 280px, collapsible (⌘⌥I) | Thumbnail or player, name, kind, size, metadata. Actions: **Play** and **Reveal in Finder**. |
 
@@ -82,11 +82,17 @@
 - **Empty** (no folder chosen): a dashed drop zone saying "Choose a folder to share" with a second **Choose Folder…** button. Toggles are disabled. Dropping a folder onto the window also sets it.
 - **Status pill:** Running = `success`, Starting… = `warning`, Stopped = `error`.
 - **Toggles:** ON = `secondary` track; OFF = `border-strong` track. The row label is the click target.
-- **QR code:** dark modules on a light `#F5F0E8` tile, at least 160px, with a 4-module quiet zone and the URL in monospace below it.
+- **"Connect a phone" card (QR gets room):**
+  - Card: 252px wide, 16px padding, pinned to the bottom of the sidebar with at least 24px of space above it.
+  - **QR code: 220×220px, including the full 4-module quiet zone** (version 3, 6px per module).
+  - Always dark modules on light: `#1C1917` on white (light theme) or on `#F5F0E8` (dark theme), contrast above 15:1.
+  - Under it: the "Scan on Wi-Fi" caption and URL, then **Open in Browser** and **Mount in Finder** as two equal-width 32px buttons.
+  - Windows shorter than 760px: the QR shrinks, but never below 160px. Below that it moves into a "Show QR" popover.
+- **Window:** default 1280×960, minimum 1024×760.
 - **Narrow window** (below 900px): the preview collapses first, then the sidebar becomes an icon rail. The amber folder button always stays visible.
 
 > [!NOTE]
-> Mockups are generated images and show the intended direction. Where a mockup and these tokens differ, the **tokens win**. For example, the dark mockup's ON toggles render darker than `#2DD4BF`.
+> Mockups are generated images and show the intended direction. Where a mockup and these tokens differ, the **tokens win**.
 
 ---
 
