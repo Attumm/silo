@@ -1,11 +1,11 @@
 FROM golang:1.24-alpine AS builder
 WORKDIR /app
 COPY go.mod VERSION ./
-COPY index.html ./
-COPY *.go ./
+COPY cmd ./cmd
+COPY internal ./internal
 COPY web ./web
 ARG VERSION=""
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o silo .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/Attumm/silo/internal/config.buildVersion=${VERSION}" -o silo ./cmd/silo
 
 FROM alpine:3.21
 LABEL org.opencontainers.image.source="https://github.com/Attumm/silo"

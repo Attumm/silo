@@ -43,7 +43,7 @@ Download prebuilt `.tar.gz` and `.zip` archives (plus `SHA256SUMS`) directly fro
 
 ```bash
 # Go 1.24+ toolchain
-CGO_ENABLED=0 go install github.com/Attumm/silo@latest
+CGO_ENABLED=0 go install github.com/Attumm/silo/cmd/silo@latest
 
 # Homebrew (macOS & Linux)
 brew install attumm/tap/silo

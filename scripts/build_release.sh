@@ -57,8 +57,8 @@ for spec in "${TARGETS[@]}"; do
   echo "  -> Compiling ${goos}/${goarch}${goarm:+v${goarm}} (${pkg_name}.${ext})"
   CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" GOARM="$goarm" \
     go build -trimpath \
-    -ldflags="-s -w -buildid= -X main.version=${VERSION}" \
-    -o "${stage_dir}/${bin_name}" .
+    -ldflags="-s -w -buildid= -X github.com/Attumm/silo/internal/config.buildVersion=${VERSION}" \
+    -o "${stage_dir}/${bin_name}" ./cmd/silo
 
   cp LICENSE README.md "$stage_dir/"
 

@@ -31,3 +31,79 @@ jobs:
       - uses: actions/checkout@v7
       - name: Run Multi-Container Protocol & Headless Chromium Playwright Gate
         run: make test-docker
+
+  artifact-gate-linux:
+    name: "Gate 4 (Linux): CLI Archives, Security CUJs, Linux .deb/.AppImage Xvfb+WebKit2GTK E2E, Prod Dockerfiles & go install"
+    runs-on: ubuntu-latest
+    needs: go-gate
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+      - name: Install ffmpeg & Hugo
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg hugo
+      - name: Run Gate 4 Artifact & Native Linux Desktop E2E Suite
+        env:
+          SILO_LINUX_USE_DOCKER: "1"
+        run: python3 scripts/e2e_artifacts.py --export-artifacts-dir dist/ci-linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate4-linux-artifacts
+          path: dist/ci-linux/**
+          if-no-files-found: error
+          retention-days: 2
+
+  artifact-gate-macos:
+    name: "Gate 4 (macOS): Native .dmg + Silo.app WKWebView/Cocoa Verification & Unpacked CLI CUJs"
+    runs-on: macos-latest
+    needs: go-gate
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+      - name: Run Gate 4 macOS .dmg, codesign, otool & Live Silo.app E2E
+        run: python3 scripts/e2e_artifacts.py --skip-docker --export-artifacts-dir dist/ci-macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate4-macos-dmgs
+          path: dist/ci-macos/*.dmg
+          if-no-files-found: error
+          retention-days: 2
+
+  artifact-gate-windows:
+    name: "Gate 4 (Windows): Native PE32+ Win32/WebView2 .exe & CLI .zip Live Execution"
+    runs-on: windows-latest
+    needs: go-gate
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.24"
+      - name: Run Gate 4 Windows PE32+ GUI/CUI Headers & Live Execution E2E
+        run: python scripts/e2e_artifacts.py --skip-docker
+
+  artifact-gate-combined-parity:
+    name: "Gate 4 (Combined 15-Asset Release): SHA256SUMS, Store Manifests & docs.js 1-to-1 Parity"
+    runs-on: ubuntu-latest
+    needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-windows]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate4-linux-artifacts
+          path: combined-e2e
+      - uses: actions/download-artifact@v4
+        with:
+          name: gate4-macos-dmgs
+          path: combined-e2e
+      - name: Assemble 15-Asset SHA256SUMS & Verify 1-to-1 docs.js + Store Manifest Parity
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends hugo ruby
+          cd combined-e2e
+          rm -f SHA256SUMS
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cd ..
+          python3 scripts/e2e_artifacts.py --verify-combined-dir combined-e2e

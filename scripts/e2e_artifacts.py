@@ -658,6 +658,7 @@ def main() -> None:
     parser.add_argument("--version", default=default_ver, help="Version stamp for built artifacts")
     parser.add_argument("--skip-docker", action="store_true", help="Skip Docker-dependent checks")
     parser.add_argument("--verify-combined-dir", default="", help="Verify a pre-assembled 15-artifact release folder")
+    parser.add_argument("--export-artifacts-dir", default="", help="Optional directory to export built CLI + Desktop artifacts")
     args = parser.parse_args()
 
     ver = args.version.lstrip("v")
@@ -703,6 +704,21 @@ def main() -> None:
             (combined_dir / "SHA256SUMS").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         verify_manifests_and_docs_parity(cli_out, ver, combined_dir=combined_dir)
+
+        if args.export_artifacts_dir:
+            exp = pathlib.Path(args.export_artifacts_dir)
+            exp.mkdir(parents=True, exist_ok=True)
+            for f in cli_out.iterdir():
+                if f.is_file():
+                    shutil.copy2(f, exp / f.name)
+                elif f.is_dir():
+                    dst = exp / f.name
+                    if dst.exists():
+                        shutil.rmtree(dst)
+                    shutil.copytree(f, dst)
+            for f in desk_out.iterdir():
+                if f.is_file():
+                    shutil.copy2(f, exp / f.name)
 
     print("\n==================================================================")
     print(f"GATE 4 PASSED: ALL ARTIFACTS, SECURITY CUJS & NATIVE DESKTOP E2E VERIFIED (v{ver})!")
