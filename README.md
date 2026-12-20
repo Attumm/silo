@@ -44,7 +44,7 @@ docker run -d --name silo -p 8000:8000 \
 
 **macOS & Linux**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Attumm/silo/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
 silo -base ~/Videos -readonly=true
 ```
 

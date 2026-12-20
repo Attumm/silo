@@ -27,9 +27,9 @@ make view-docs         # Serve Hugo docs locally with live reload
 
 ## Branches and Pull Requests ("Branch-Level Squash")
 
-Every upcoming version is staged on a `vX.Y.Z-pre-release` branch before landing on `master` as a single squash commit:
+Every upcoming version is staged on a `vX.Y.Z-pre-release` branch before landing on `main` as a single squash commit:
 
-1. **Branch from the active `vX.Y.Z-pre-release` branch** (if none is open yet, branch from `master` and a maintainer will retarget it):
+1. **Branch from the active `vX.Y.Z-pre-release` branch** (if none is open yet, branch from `main` and a maintainer will retarget it):
    ```bash
    git fetch origin
    git checkout -b feat/my-change origin/vX.Y.Z-pre-release

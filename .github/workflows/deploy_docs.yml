@@ -3,13 +3,11 @@ name: Build and Deploy Documentation
 on:
   push:
     branches:
-      - master
       - main
     tags:
       - "v*"
   pull_request:
     branches:
-      - master
       - main
       - "v*-pre-release"
   workflow_dispatch:
@@ -47,12 +45,11 @@ jobs:
   deploy:
     name: "Deploy to GitHub Pages"
     needs: [build]
-    # Deploy automatically on every v* release tag and on pushes/dispatches on master/main.
+    # Deploy automatically on every v* release tag and on pushes/dispatches on main.
     # Pull requests only build and validate the docs with --panicOnWarning.
     if: >-
       github.event_name != 'pull_request' &&
       (startsWith(github.ref, 'refs/tags/v') ||
-       github.ref == 'refs/heads/master' ||
        github.ref == 'refs/heads/main')
     permissions:
       id-token: write

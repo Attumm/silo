@@ -3,9 +3,9 @@
 `silo` uses the **Branch-Level Squash (`vX.Y.Z-pre-release`)** workflow paired with **fully automated GitHub Actions distribution on every `v*` tag**.
 
 ```text
-master ──▶ vX.Y.Z-pre-release (bump VERSION + internal/config/VERSION)
+main ──▶ vX.Y.Z-pre-release (bump VERSION + internal/config/VERSION)
              ◀── squash feature/fix PRs (CI + release dry-run + docs dry-run)
-             ──▶ squash version PR into master
+             ──▶ squash version PR into main
                    ──▶ Publish GitHub Release (tag vX.Y.Z)
                          ├── GitHub Release: 7 static CLI archives + 8 Desktop installers + SHA256SUMS + SLSA attestations
                          ├── GitHub Pages:   https://attumm.github.io/silo/ (stamped vX.Y.Z)
@@ -18,10 +18,10 @@ master ──▶ vX.Y.Z-pre-release (bump VERSION + internal/config/VERSION)
 
 ## 1. Start the Version (`vX.Y.Z-pre-release`)
 
-Create the pre-release branch from an up-to-date `master` and bump both `VERSION` and `internal/config/VERSION` in the very first commit (enforced byte-for-byte by `scripts/quality-gate.sh` and `internal/config/version_test.go`):
+Create the pre-release branch from an up-to-date `main` and bump both `VERSION` and `internal/config/VERSION` in the very first commit (enforced byte-for-byte by `scripts/quality-gate.sh` and `internal/config/version_test.go`):
 
 ```bash
-git checkout master && git pull
+git checkout main && git pull
 git checkout -b vX.Y.Z-pre-release
 printf '%s\n' "X.Y.Z" | tee VERSION internal/config/VERSION
 git commit -am "bumped version vX.Y.Z"
@@ -30,20 +30,20 @@ git push -u origin vX.Y.Z-pre-release
 
 ## 2. Collect Changes
 
-- Squash-merge feature and bugfix PRs into `vX.Y.Z-pre-release` (retargeting any external PRs opened against `master`).
+- Squash-merge feature and bugfix PRs into `vX.Y.Z-pre-release` (retargeting any external PRs opened against `main`).
 - Verify `ci.yml` (Gates 1–4), `release.yml` (CLI + Desktop dry-run), and `deploy_docs.yml` (`hugo --panicOnWarning`) remain green.
 
-## 3. Merge Version PR Into `master`
+## 3. Merge Version PR Into `main`
 
-1. Open a PR from `vX.Y.Z-pre-release` → `master` containing the curated release notes.
+1. Open a PR from `vX.Y.Z-pre-release` → `main` containing the curated release notes.
 2. Wait for all checks to turn green, then merge via **Squash and merge** (triggers GitHub Pages update).
 
 ## 4. Publish GitHub Release (`vX.Y.Z` Tag)
 
-1. Confirm `VERSION` and `internal/config/VERSION` on `master` match `X.Y.Z`.
+1. Confirm `VERSION` and `internal/config/VERSION` on `main` match `X.Y.Z`.
 2. On GitHub, open **Releases → Draft a new release**:
    - **Tag**: `vX.Y.Z` (*Create new tag on publish* — do not push tags manually from CLI).
-   - **Target**: `master`.
+   - **Target**: `main`.
    - **Title**: `vX.Y.Z — <Short summary>`
    - **Notes**: Copy from the version PR description, crediting contributors.
    - Click **Publish release**.
@@ -54,7 +54,7 @@ git push -u origin vX.Y.Z-pre-release
 
 ## 5. One-Time GitHub Repository Settings
 
-- **GitHub Pages**: Under *Settings → Pages → Build and deployment*, set **Source** to **GitHub Actions** (with both `master` and `v*` tag deployment policies allowed on the `github-pages` environment).
+- **GitHub Pages**: Under *Settings → Pages → Build and deployment*, set **Source** to **GitHub Actions** (with both `main` and `v*` tag deployment policies allowed on the `github-pages` environment).
 - **Optional Package-Store Secrets** (*Settings → Secrets and variables → Actions* — all optional; workflows succeed without them):
   - `HOMEBREW_TAP_TOKEN`: Fine-grained PAT with `contents: write` on `Attumm/homebrew-tap` (auto-commits `Formula/silo.rb`).
   - `SCOOP_BUCKET_TOKEN`: Fine-grained PAT with `contents: write` on `Attumm/scoop-bucket` (auto-commits `bucket/silo.json`).

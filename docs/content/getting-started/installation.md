@@ -21,14 +21,14 @@ Open **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or click th
 Detects your OS and CPU (`arm64` Apple Silicon / Raspberry Pi, `amd64`, or `armv7`), downloads the latest GitHub Release, and verifies its `SHA-256` checksum before installing:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Attumm/silo/master/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
 ```
 
 To install into `~/.local/bin` without `sudo`, or pin a version:
 
 ```bash
 SILO_VERSION=v1.0.0 INSTALL_DIR="$HOME/.local/bin" \
-  sh -c "$(curl -fsSL https://raw.githubusercontent.com/Attumm/silo/master/scripts/install.sh)"
+  sh -c "$(curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh)"
 ```
 
 ## Windows, macOS & Linux Direct Downloads

@@ -139,7 +139,7 @@
       var cliName = "silo_" + releaseState.ver + "_" + active.id + "." + active.ext;
       var desktopTarget = active.desktopFile ? active : findPlatform("linux_arm64");
       var desktopName = desktopTarget.desktopFile(releaseState.ver);
-      var tagBadge = releaseState.tag === "nightly" ? "latest master build" : releaseState.tag;
+      var tagBadge = releaseState.tag === "nightly" ? "latest main build" : releaseState.tag;
 
       if (badgeEl) badgeEl.textContent = "Detected OS: " + active.label + " · " + tagBadge;
       if (desktopBtn) desktopBtn.href = urlForFile(desktopName);

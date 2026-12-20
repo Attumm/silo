@@ -3,13 +3,11 @@ name: Build and Release Binaries
 on:
   push:
     branches:
-      - master
       - main
     tags:
       - "v*"
   pull_request:
     branches:
-      - master
       - main
       - "v*-pre-release"
   workflow_dispatch:
@@ -46,7 +44,7 @@ jobs:
               exit 1
             fi
             REL_VER="$TAG_VER"
-          elif [[ "${GITHUB_REF}" == "refs/heads/master" || "${GITHUB_REF}" == "refs/heads/main" ]]; then
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]]; then
             REL_VER="nightly"
           else
             REL_VER="${FILE_VER}-pre"
@@ -200,11 +198,11 @@ jobs:
           gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
 
   publish-nightly-release:
-    name: "Publish Rolling Master Artifacts (nightly GitHub Pre-Release)"
+    name: "Publish Rolling Main Artifacts (nightly GitHub Pre-Release)"
     needs: [build-binaries, build-desktop-macos, build-desktop-linux-windows]
     if: >-
       github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main')
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -245,15 +243,15 @@ jobs:
             gh release create nightly release-assets/* \
               --repo "$REPO" \
               --target "$SHA" \
-              --title "Latest Automated Build (master)" \
-              --notes "Automated multi-OS static binaries cross-compiled from \`master\` (\`${SHA:0:7}\`)." \
+              --title "Latest Automated Build (main)" \
+              --notes "Automated multi-OS static binaries cross-compiled from \`main\` (\`${SHA:0:7}\`)." \
               --prerelease
           else
             gh release upload nightly release-assets/* --repo "$REPO" --clobber
             gh release edit nightly \
               --repo "$REPO" \
-              --title "Latest Automated Build (master)" \
-              --notes "Automated multi-OS static binaries cross-compiled from \`master\` (\`${SHA:0:7}\`)." \
+              --title "Latest Automated Build (main)" \
+              --notes "Automated multi-OS static binaries cross-compiled from \`main\` (\`${SHA:0:7}\`)." \
               --prerelease
           fi
 

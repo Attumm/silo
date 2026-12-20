@@ -3,7 +3,7 @@
 # Verifies SHA-256 against the official GitHub Release SHA256SUMS before installing.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Attumm/silo/master/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
 #   SILO_VERSION=v1.0.0 INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
 
 set -eu
