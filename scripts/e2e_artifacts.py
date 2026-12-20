@@ -680,7 +680,10 @@ def main() -> None:
         verify_cli_archives(cli_out, ver)
 
         # Build Native Desktop packages (.dmg on macOS, .exe everywhere, .deb + .AppImage on Linux or Docker)
-        subprocess.run([sys.executable, str(ROOT / "scripts" / "package_desktop.py"), ver, str(desk_out)], cwd=str(ROOT), check=True)
+        desk_env = os.environ.copy()
+        if args.skip_docker:
+            desk_env["SILO_SKIP_DOCKER"] = "1"
+        subprocess.run([sys.executable, str(ROOT / "scripts" / "package_desktop.py"), ver, str(desk_out)], cwd=str(ROOT), env=desk_env, check=True)
         verify_desktop_artifacts(desk_out, ver, skip_docker=args.skip_docker)
 
         # Verify production Dockerfiles (A16 & A17)
