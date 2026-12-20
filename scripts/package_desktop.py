@@ -156,6 +156,9 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
         env["CGO_ENABLED"] = "1"
         env["GOOS"] = "darwin"
         env["GOARCH"] = goarch
+        env["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
+        env["CGO_CFLAGS"] = "-mmacosx-version-min=11.0"
+        env["CGO_LDFLAGS"] = "-mmacosx-version-min=11.0"
         subprocess.run(
             [
                 "go", "build", "-trimpath", "-buildvcs=false",
