@@ -63,6 +63,9 @@ func NewDefault() *Settings {
 	s.Set("subsonic", "false", "Enable OpenSubsonic /rest/* music server API (true/false)")
 	s.Set("webdav", "false", "Enable read-only /webdav/ virtual mount (true/false)")
 	s.Set("s3-api", "false", "Enable outbound /s3/ S3-compatible endpoint (true/false)")
+	s.Set("webui", "true", "Enable embedded browser Web UI routes (true/false)")
+	s.Set("rss", "true", "Enable Podcast & Media RSS 2.0 feed /list/rss/ (true/false)")
+	s.Set("opds", "true", "Enable OPDS 1.2 e-book catalog /list/opds/ (true/false)")
 	s.Set("tls-cert", "not-set", "Path to TLS certificate PEM file")
 	s.Set("tls-key", "not-set", "Path to TLS private key PEM file")
 	return s

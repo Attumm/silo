@@ -7,6 +7,7 @@ package nativeui
 
 #include <stdlib.h>
 
+extern void siloLinuxSetIcons(const void *icon64, int icon64Len, const void *tray22, int tray22Len);
 extern int siloLinuxRunApp(const char *cURL, char *errBuf, int errBufLen);
 extern void siloLinuxQuitApp(void);
 extern void siloLinuxFocusWindow(void);
@@ -92,11 +93,23 @@ func PickerAvailable(_ Callbacks) bool {
 	return true
 }
 
+func slicePtr(b []byte) unsafe.Pointer {
+	if len(b) == 0 {
+		return nil
+	}
+	return unsafe.Pointer(&b[0])
+}
+
 func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) error {
 	linuxMu.Lock()
 	linuxCb = cb
 	linuxOnExit = onExit
 	linuxMu.Unlock()
+
+	C.siloLinuxSetIcons(
+		slicePtr(Icon64PNG), C.int(len(Icon64PNG)),
+		slicePtr(Tray22PNG), C.int(len(Tray22PNG)),
+	)
 
 	go func() {
 		<-ctx.Done()

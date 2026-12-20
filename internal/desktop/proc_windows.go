@@ -39,6 +39,15 @@ func openSystemURL(target string) error {
 	return cmd.Start()
 }
 
+func revealSystemPath(absPath string) error {
+	if os.Getenv("SILO_DESKTOP_NO_OPEN") == "1" {
+		return nil
+	}
+	cmd := exec.Command("explorer.exe", "/select,"+filepath.Clean(absPath))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Start()
+}
+
 func mountWebDAVSystem(port int) error {
 	if os.Getenv("SILO_DESKTOP_NO_OPEN") == "1" {
 		return nil

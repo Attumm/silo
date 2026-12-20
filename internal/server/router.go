@@ -111,6 +111,10 @@ func (s *Server) buildMux() *http.ServeMux {
 
 	// HTML Autoindex & Legacy Views
 	mux.HandleFunc("/legacy/", func(w http.ResponseWriter, r *http.Request) {
+		if s.Cfg.Get("webui") == "false" {
+			ErrorResponse(w, "Web UI is disabled", http.StatusNotFound)
+			return
+		}
 		s.SetHeader(w)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusOK)

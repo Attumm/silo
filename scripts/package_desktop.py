@@ -28,67 +28,139 @@ import zlib
 
 FIXED_MTIME = 1767225600
 
+ICNS_SIZES: tuple[tuple[bytes, int], ...] = (
+    (b"icp4", 16),    # 16x16 (hand-pixeled design/icon/icon-16.png, byte-identical)
+    (b"icp5", 32),    # 32x32
+    (b"icp6", 64),    # 64x64
+    (b"ic07", 128),   # 128x128
+    (b"ic08", 256),   # 256x256
+    (b"ic09", 512),   # 512x512
+    (b"ic10", 1024),  # 1024x1024 (512x512@2x master)
+    (b"ic11", 32),    # 16x16@2x
+    (b"ic12", 64),    # 32x32@2x
+    (b"ic13", 256),   # 128x128@2x
+    (b"ic14", 512),   # 256x256@2x
+)
 
-def make_silo_svg() -> bytes:
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="g" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#0284c7"/>
-    </linearGradient>
-  </defs>
-  <rect x="16" y="16" width="224" height="224" rx="52" fill="url(#g)"/>
-  <path d="M166 90c0-15-16-26-38-26-23 0-39 11-39 27 0 15 12 22 35 27l11 3c15 3 21 7 21 15 0 9-9 15-24 15-16 0-27-6-29-17H77c2 23 22 38 54 38 31 0 51-14 51-35 0-17-12-26-38-32l-12-3c-13-3-18-6-18-13 0-8 8-13 20-13 13 0 21 5 23 14h9z" fill="#ffffff"/>
-</svg>
-""".encode("utf-8")
-
-
-def _png_chunk(tag: bytes, data: bytes) -> bytes:
-    crc = zlib.crc32(tag + data) & 0xFFFFFFFF
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+ICO_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256)
+HICOLOR_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256, 512)
 
 
-def make_silo_png_256() -> bytes:
-    w = h = 256
-    rows = bytearray()
-    for y in range(h):
-        rows.append(0)
-        t = y / 255.0
-        bg_r = int(56 * (1.0 - t) + 2 * t)
-        bg_g = int(189 * (1.0 - t) + 132 * t)
-        bg_b = int(248 * (1.0 - t) + 199 * t)
-        for x in range(w):
-            dx = max(16 + 50 - x, 0, x - (240 - 50))
-            dy = max(16 + 50 - y, 0, y - (240 - 50))
-            if x < 16 or x > 240 or y < 16 or y > 240 or dx * dx + dy * dy > 50 * 50:
-                rows.extend((0, 0, 0, 0))
-                continue
-            nx = (x - 128) / 64.0
-            ny = (y - 128) / 64.0
-            top_r2 = nx * nx + ((ny + 0.36) * 1.18) ** 2
-            bot_r2 = nx * nx + ((ny - 0.36) * 1.18) ** 2
-            in_s = (
-                (0.16 <= top_r2 <= 0.56 and (ny < -0.22 or nx < 0.05))
-                or (0.16 <= bot_r2 <= 0.56 and (ny > 0.22 or nx > -0.05))
-                or (abs(ny - 0.38 * nx) < 0.14 and abs(nx) < 0.58)
-            )
-            if in_s:
-                rows.extend((255, 255, 255, 255))
-            else:
-                rows.extend((bg_r, bg_g, bg_b, 255))
-    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
-    idat = zlib.compress(bytes(rows), level=9)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", ihdr)
-        + _png_chunk(b"IDAT", idat)
-        + _png_chunk(b"IEND", b"")
-    )
+def load_icon_assets(root: pathlib.Path) -> tuple[bytes, dict[int, bytes]]:
+    design_icons = root / "design" / "icon"
+    embed_icons = root / "internal" / "desktop" / "nativeui" / "icons"
+
+    svg_bytes = (embed_icons / "icon.svg").read_bytes()
+    png_map: dict[int, bytes] = {
+        16: (design_icons / "icon-16.png").read_bytes(),
+        32: (design_icons / "icon-32.png").read_bytes(),
+        48: (embed_icons / "icon-48.png").read_bytes(),
+        64: (embed_icons / "icon-64.png").read_bytes(),
+        128: (embed_icons / "icon-128.png").read_bytes(),
+        256: (embed_icons / "icon-256.png").read_bytes(),
+        512: (embed_icons / "icon-512.png").read_bytes(),
+        1024: (design_icons / "icon-1024.png").read_bytes(),
+    }
+    return svg_bytes, png_map
 
 
-def make_macos_icns(png_256: bytes) -> bytes:
-    chunk = b"ic08" + struct.pack(">I", 8 + len(png_256)) + png_256
-    return b"icns" + struct.pack(">I", 8 + len(chunk)) + chunk
+def make_macos_icns(png_map: dict[int, bytes]) -> bytes:
+    chunks = bytearray()
+    for tag, sz in ICNS_SIZES:
+        payload = png_map[sz]
+        chunks += tag + struct.pack(">I", 8 + len(payload)) + payload
+    return b"icns" + struct.pack(">I", 8 + len(chunks)) + bytes(chunks)
+
+
+def make_windows_ico(png_map: dict[int, bytes]) -> bytes:
+    entries = [(sz, png_map[sz]) for sz in ICO_SIZES]
+    hdr = struct.pack("<HHH", 0, 1, len(entries))
+    offset = 6 + 16 * len(entries)
+    dir_bytes = bytearray()
+    img_bytes = bytearray()
+    for sz, payload in entries:
+        dim = 0 if sz >= 256 else sz
+        dir_bytes += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(payload), offset)
+        img_bytes += payload
+        offset += len(payload)
+    return hdr + bytes(dir_bytes) + bytes(img_bytes)
+
+
+def make_windows_coff_rsrc_syso(arch: str, png_map: dict[int, bytes]) -> bytes:
+    """Builds a minimal COFF .syso object embedding RT_GROUP_ICON + RT_ICON (16..256px) for Go's PE linker."""
+    machine = 0x8664 if arch == "amd64" else 0xAA64
+    reloc_type = 0x0003 if arch == "amd64" else 0x0002  # ADDR32NB
+
+    pngs = [(sz, png_map[sz]) for sz in ICO_SIZES]
+    n = len(pngs)
+    grp = bytearray(struct.pack("<HHH", 0, 1, n))
+    for idx, (sz, data) in enumerate(pngs, start=1):
+        dim = 0 if sz >= 256 else sz
+        grp += struct.pack("<BBBBHHIH", dim, dim, 0, 0, 1, 32, len(data), idx)
+
+    def dir_hdr(named: int, ided: int) -> bytes:
+        return struct.pack("<IIHHHH", 0, 0, 0, 0, named, ided)
+
+    def dir_ent(ident: int, offset: int, is_dir: bool) -> bytes:
+        return struct.pack("<II", ident, (0x80000000 | offset) if is_dir else offset)
+
+    off_type3 = 32
+    off_type14 = off_type3 + (16 + n * 8)
+    off_langs = off_type14 + (16 + 8)
+    off_data_entries = off_langs + (n + 1) * 24
+    off_payloads = off_data_entries + (n + 1) * 16
+
+    rsrc = bytearray()
+    rsrc += dir_hdr(0, 2)
+    rsrc += dir_ent(3, off_type3, True)   # RT_ICON
+    rsrc += dir_ent(14, off_type14, True)  # RT_GROUP_ICON
+
+    rsrc += dir_hdr(0, n)
+    for i in range(n):
+        rsrc += dir_ent(i + 1, off_langs + i * 24, True)
+
+    rsrc += dir_hdr(0, 1)
+    rsrc += dir_ent(1, off_langs + n * 24, True)
+
+    for i in range(n + 1):
+        rsrc += dir_hdr(0, 1)
+        rsrc += dir_ent(0x0409, off_data_entries + i * 16, False)
+
+    payload_blobs = [data for _, data in pngs] + [bytes(grp)]
+    cur = off_payloads
+    while cur % 8 != 0:
+        cur += 1
+    pad_before = cur - off_payloads
+
+    data_offsets: list[tuple[int, int]] = []
+    for blob in payload_blobs:
+        data_offsets.append((cur, len(blob)))
+        cur += len(blob)
+        while cur % 8 != 0:
+            cur += 1
+
+    reloc_offsets: list[int] = []
+    for poff, plen in data_offsets:
+        reloc_offsets.append(len(rsrc))
+        rsrc += struct.pack("<IIII", poff, plen, 0, 0)
+
+    rsrc += b"\x00" * pad_before
+    for blob in payload_blobs:
+        rsrc += blob
+        while len(rsrc) % 8 != 0:
+            rsrc += b"\x00"
+
+    num_relocs = len(reloc_offsets)
+    raw_ptr = 20 + 40
+    reloc_ptr = raw_ptr + len(rsrc)
+    sym_ptr = reloc_ptr + num_relocs * 10
+
+    coff_hdr = struct.pack("<HHIIIHH", machine, 1, 0, sym_ptr, 1, 0, 0)
+    sec_hdr = struct.pack("<8sIIIIIIHHI", b".rsrc\x00\x00\x00", 0, 0, len(rsrc), raw_ptr, reloc_ptr, 0, num_relocs, 0, 0x40000040)
+    relocs = b"".join(struct.pack("<IIH", roff, 0, reloc_type) for roff in reloc_offsets)
+    symtab = struct.pack("<8sIhHBB", b".rsrc\x00\x00\x00", 0, 1, 0, 3, 0)
+    strtab = struct.pack("<I", 4)
+    return coff_hdr + sec_hdr + bytes(rsrc) + relocs + symtab + strtab
 
 
 def make_macos_info_plist(version: str) -> bytes:
@@ -133,6 +205,7 @@ Icon=silo-desktop
 Terminal=false
 Categories=Network;FileTransfer;AudioVideo;
 StartupNotify=true
+StartupWMClass=silo-desktop
 """.encode("utf-8")
 
 
@@ -202,24 +275,37 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
         )
 
 
-def build_windows_exes(root: pathlib.Path, out_dir: pathlib.Path, version: str) -> None:
-    for goarch, label in (("amd64", "x64"), ("arm64", "arm64")):
-        exe_name = f"Silo-{version}-Windows-{label}.exe"
-        print(f"  -> Building native Windows Win32 + WebView2 + System Tray executable: {exe_name}")
-        env = os.environ.copy()
-        env["CGO_ENABLED"] = "0"
-        env["GOOS"] = "windows"
-        env["GOARCH"] = goarch
-        subprocess.run(
-            [
-                "go", "build", "-trimpath", "-buildvcs=false",
-                f"-ldflags=-s -w -buildid= -H=windowsgui -X github.com/Attumm/silo/internal/config.buildVersion={version}",
-                "-o", str(out_dir / exe_name), "./cmd/silo-desktop",
-            ],
-            cwd=str(root),
-            env=env,
-            check=True,
-        )
+def build_windows_exes(root: pathlib.Path, out_dir: pathlib.Path, version: str, png_map: dict[int, bytes]) -> None:
+    cmd_dir = root / "cmd" / "silo-desktop"
+    syso_paths = [
+        (arch, cmd_dir / f"rsrc_windows_{arch}.syso")
+        for arch in ("amd64", "arm64")
+    ]
+    try:
+        for arch, syso_file in syso_paths:
+            syso_file.write_bytes(make_windows_coff_rsrc_syso(arch, png_map))
+
+        for goarch, label in (("amd64", "x64"), ("arm64", "arm64")):
+            exe_name = f"Silo-{version}-Windows-{label}.exe"
+            print(f"  -> Building native Windows Win32 + WebView2 + System Tray executable: {exe_name}")
+            env = os.environ.copy()
+            env["CGO_ENABLED"] = "0"
+            env["GOOS"] = "windows"
+            env["GOARCH"] = goarch
+            subprocess.run(
+                [
+                    "go", "build", "-trimpath", "-buildvcs=false",
+                    f"-ldflags=-s -w -buildid= -H=windowsgui -X github.com/Attumm/silo/internal/config.buildVersion={version}",
+                    "-o", str(out_dir / exe_name), "./cmd/silo-desktop",
+                ],
+                cwd=str(root),
+                env=env,
+                check=True,
+            )
+    finally:
+        for _, syso_file in syso_paths:
+            if syso_file.exists():
+                syso_file.unlink()
 
 
 def _tar_gz_from_entries(entries: list[tuple[str, bytes, int]]) -> bytes:
@@ -268,9 +354,18 @@ def _ar_member(name: str, data: bytes) -> bytes:
     return hdr + data + pad
 
 
-def write_debian_package(deb_path: pathlib.Path, version: str, deb_arch: str, bin_bytes: bytes, desktop_bytes: bytes, svg_bytes: bytes, png_bytes: bytes) -> None:
+def write_debian_package(
+    deb_path: pathlib.Path,
+    version: str,
+    deb_arch: str,
+    bin_bytes: bytes,
+    desktop_bytes: bytes,
+    svg_bytes: bytes,
+    png_map: dict[int, bytes],
+) -> None:
     deb_ver = version if version and version[0].isdigit() else f"1.0.1~{version}"
-    installed_kb = max(1, (len(bin_bytes) + len(svg_bytes) + len(png_bytes)) // 1024)
+    icon_total = len(svg_bytes) + sum(len(png_map[sz]) for sz in HICOLOR_SIZES)
+    installed_kb = max(1, (len(bin_bytes) + icon_total) // 1024)
     control = f"""Package: silo-desktop
 Version: {deb_ver}
 Section: net
@@ -287,13 +382,16 @@ Description: Visual Desktop App for Silo File & Media Server
  WebKit2GTK desktop window and system tray icon.
 """.encode("utf-8")
 
-    control_tar = _tar_gz_from_entries([("control", control, 0o644)])
-    data_tar = _tar_gz_from_entries([
+    data_entries: list[tuple[str, bytes, int]] = [
         ("usr/bin/silo-desktop", bin_bytes, 0o755),
         ("usr/share/applications/silo-desktop.desktop", desktop_bytes, 0o644),
         ("usr/share/icons/hicolor/scalable/apps/silo-desktop.svg", svg_bytes, 0o644),
-        ("usr/share/icons/hicolor/256x256/apps/silo-desktop.png", png_bytes, 0o644),
-    ])
+    ]
+    for sz in HICOLOR_SIZES:
+        data_entries.append((f"usr/share/icons/hicolor/{sz}x{sz}/apps/silo-desktop.png", png_map[sz], 0o644))
+
+    control_tar = _tar_gz_from_entries([("control", control, 0o644)])
+    data_tar = _tar_gz_from_entries(data_entries)
 
     ar_bytes = (
         b"!<arch>\n"
@@ -450,7 +548,15 @@ def assemble_type2_appimage(out_path: pathlib.Path, runtime_bytes: bytes, app_bi
     out_path.chmod(0o755)
 
 
-def build_linux_packages(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib.Path, version: str, desktop_bytes: bytes, svg_bytes: bytes, png_bytes: bytes) -> None:
+def build_linux_packages(
+    root: pathlib.Path,
+    out_dir: pathlib.Path,
+    staging: pathlib.Path,
+    version: str,
+    desktop_bytes: bytes,
+    svg_bytes: bytes,
+    png_map: dict[int, bytes],
+) -> None:
     is_linux = platform.system() == "Linux"
     skip_docker = os.environ.get("SILO_SKIP_DOCKER") == "1"
     has_docker = (
@@ -468,6 +574,7 @@ def build_linux_packages(root: pathlib.Path, out_dir: pathlib.Path, staging: pat
     (linux_work / "runtime.c").write_text(APPIMAGE_RUNTIME_C, encoding="utf-8")
 
     # Prepare AppDir template for mksquashfs
+    png_256 = png_map[256]
     for arch_tag in ("amd64", "arm64"):
         appdir = linux_work / f"AppDir-{arch_tag}"
         (appdir / "usr" / "bin").mkdir(parents=True, exist_ok=True)
@@ -475,9 +582,13 @@ def build_linux_packages(root: pathlib.Path, out_dir: pathlib.Path, staging: pat
         (appdir / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps").mkdir(parents=True, exist_ok=True)
         (appdir / "silo-desktop.desktop").write_bytes(desktop_bytes)
         (appdir / "usr" / "share" / "applications" / "silo-desktop.desktop").write_bytes(desktop_bytes)
-        (appdir / "silo-desktop.png").write_bytes(png_bytes)
-        (appdir / ".DirIcon").write_bytes(png_bytes)
+        (appdir / "silo-desktop.png").write_bytes(png_256)
+        (appdir / ".DirIcon").write_bytes(png_256)
         (appdir / "usr" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "silo-desktop.svg").write_bytes(svg_bytes)
+        for sz in HICOLOR_SIZES:
+            sz_dir = appdir / "usr" / "share" / "icons" / "hicolor" / f"{sz}x{sz}" / "apps"
+            sz_dir.mkdir(parents=True, exist_ok=True)
+            (sz_dir / "silo-desktop.png").write_bytes(png_map[sz])
         apprun = appdir / "AppRun"
         apprun.write_text('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\nexec "$HERE/usr/bin/silo-desktop" "$@"\n', encoding="utf-8")
         apprun.chmod(0o755)
@@ -562,7 +673,7 @@ fi
 
         deb_out = out_dir / f"silo-desktop_{version}_{goarch}.deb"
         print(f"  -> Packaging Debian installer: {deb_out.name}")
-        write_debian_package(deb_out, version, goarch, bin_bytes, desktop_bytes, svg_bytes, png_bytes)
+        write_debian_package(deb_out, version, goarch, bin_bytes, desktop_bytes, svg_bytes, png_map)
 
         appimg_out = out_dir / f"Silo-{version}-Linux-{appimg_arch}.AppImage"
         print(f"  -> Packaging Type-2 AppImage:  {appimg_out.name}")
@@ -576,17 +687,24 @@ def main() -> None:
     out_dir = pathlib.Path(sys.argv[2]) if len(sys.argv) > 2 else (root / "dist" / "desktop")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    svg_bytes = make_silo_svg()
-    png_bytes = make_silo_png_256()
-    icns_bytes = make_macos_icns(png_bytes)
+    svg_bytes, png_map = load_icon_assets(root)
+    icns_bytes = make_macos_icns(png_map)
+    ico_bytes = make_windows_ico(png_map)
     plist_bytes = make_macos_info_plist(version)
     desktop_bytes = make_linux_desktop_entry()
+
+    # Export packaged multi-size icons inside <out_dir>/icons/ (subdirectory so top-level release files stay 1-to-1)
+    icons_out = out_dir / "icons"
+    icons_out.mkdir(parents=True, exist_ok=True)
+    (icons_out / "AppIcon.icns").write_bytes(icns_bytes)
+    (icons_out / "Silo.ico").write_bytes(ico_bytes)
+    (icons_out / "silo-desktop.svg").write_bytes(svg_bytes)
 
     with tempfile.TemporaryDirectory(prefix="silo-desktop-pkg-") as tmp:
         staging = pathlib.Path(tmp)
         build_macos_dmgs(root, out_dir, staging, version, icns_bytes, plist_bytes)
-        build_windows_exes(root, out_dir, version)
-        build_linux_packages(root, out_dir, staging, version, desktop_bytes, svg_bytes, png_bytes)
+        build_windows_exes(root, out_dir, version, png_map)
+        build_linux_packages(root, out_dir, staging, version, desktop_bytes, svg_bytes, png_map)
 
     print("==================================================================")
     print(f"Packaged Silo Desktop v{version} native installers -> {out_dir}")

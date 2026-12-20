@@ -106,7 +106,7 @@ func TestDesktopWrapper_SecurityAndTokenAuth(t *testing.T) {
 		t.Fatalf("expected HttpOnly %s cookie, got %+v", desktopSessionCookie, cookies)
 	}
 	body := recLaunch.Body.String()
-	for _, want := range []string{"Choose Folder", "Capabilities", "Phone Wi-Fi QR", "Mount Drive"} {
+	for _, want := range []string{"Choose Folder", "Sharing", "Connect a phone", "Mount in Finder"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("Desktop Wrapper HTML missing %q", want)
 		}

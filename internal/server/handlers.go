@@ -631,6 +631,10 @@ func (s *Server) remuxRest(w http.ResponseWriter, r *http.Request) {
 func (s *Server) webHandler() http.Handler {
 	fileServer := http.FileServer(http.FS(web.PublicUIFS))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Cfg.Get("webui") == "false" {
+			ErrorResponse(w, "Web UI is disabled", http.StatusNotFound)
+			return
+		}
 		s.SetHeader(w)
 		fileServer.ServeHTTP(w, r)
 	})

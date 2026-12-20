@@ -204,6 +204,12 @@ if [[ -z "$MEM_TOP" ]]; then
 fi
 echo "  [OK] CPU & heap pprof profiles verified (0 host filesystem syscalls on hot path)"
 
+echo ""
+echo "=================================================================="
+echo "[GATE 1E] Granary Amber Desktop UI, Responsive Web UI & Multi-Size Icon Contract Gates"
+echo "=================================================================="
+python3 scripts/granary_amber_contract.py
+
 if [[ "${SKIP_DOCKER:-0}" == "1" ]]; then
   echo "SKIP_DOCKER=1 set; skipping Docker multi-container + Playwright gates."
   exit 0

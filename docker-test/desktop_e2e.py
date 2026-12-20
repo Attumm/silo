@@ -162,9 +162,11 @@ def run_cuj1_on_installed_deb(deb_path: pathlib.Path, expected_version: str) -> 
                 "remux": False,
                 "probe": False,
                 "s3Api": False,
+                "rss": False,
+                "opds": False,
                 "syncSec": 60,
                 "autoStart": True,
-                "uiStyle": "/modern/",
+                "uiStyle": "/",
             }),
             encoding="utf-8",
         )
@@ -222,27 +224,31 @@ def run_cuj1_on_installed_deb(deb_path: pathlib.Path, expected_version: str) -> 
                     "() => document.getElementById('statusHeadline')?.innerText.includes('Running')",
                     timeout=10000,
                 )
-                ver_txt = page.locator("#versionLabel").inner_text()
-                assert expected_version in ver_txt, f"Expected version '{expected_version}' in '#versionLabel', got '{ver_txt}'"
+                page.locator("#explorerTableBody tr.file-row", has_text="alpha_song.txt").wait_for(timeout=10000)
 
-                # Verify initial FolderA is served on media port
+                # Verify initial FolderA is served on media port and status version matches
                 st_a, raw_a = http_req(f"{media_base}/list/")
                 assert st_a == 200 and b"alpha_song.txt" in raw_a, f"Expected alpha_song.txt from FolderA: {raw_a!r}"
+                session_cookie = f"silo_desktop_session={ctx.cookies()[0]['value']}"
+                st_init, raw_init = http_req(f"{rec['controlUrl']}/api/desktop/status", headers={"Cookie": session_cookie})
+                assert st_init == 200 and json.loads(raw_init.decode("utf-8"))["version"] == expected_version
 
-                # Step A: Switch folder from FolderA -> FolderB via visual folder browser modal
-                page.locator("#browseFolderModalBtn").click()
-                page.locator("#folderModal:not([hidden])").wait_for(timeout=5000)
-                page.locator("#dirPathInput").fill(str(folder_b))
-                page.locator("#dirGoBtn").click()
-                page.wait_for_function(
-                    f"() => document.getElementById('modalSelectedPreview')?.innerText.includes({json.dumps(folder_b.name)})",
-                    timeout=5000,
+                # Step A: Hot-swap folder FolderA -> FolderB in-process and verify Snapshot explorer updates live
+                cur_cfg = json.loads(raw_init.decode("utf-8"))["config"]
+                cur_cfg["baseDir"] = str(folder_b)
+                cur_cfg["restart"] = True
+                st_apply, _ = http_req(
+                    f"{rec['controlUrl']}/api/desktop/apply",
+                    method="POST",
+                    headers={"Cookie": session_cookie, "Content-Type": "application/json"},
+                    body=json.dumps(cur_cfg).encode("utf-8"),
                 )
-                page.locator("#confirmFolderModalBtn").click()
+                assert st_apply == 200
                 page.wait_for_function(
-                    f"() => document.getElementById('activeFolderPath')?.innerText.includes({json.dumps(folder_b.name)})",
+                    f"() => document.getElementById('selectedFolderPath')?.getAttribute('title') === {json.dumps(str(folder_b))}",
                     timeout=10000,
                 )
+                page.locator("#explorerTableBody tr.file-row", has_text="bravo_movie.txt").wait_for(timeout=10000)
 
                 deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline:
@@ -255,77 +261,70 @@ def run_cuj1_on_installed_deb(deb_path: pathlib.Path, expected_version: str) -> 
                 # Verify PID did not change and zero child silo processes spawned
                 st_st, raw_st = http_req(
                     f"{rec['controlUrl']}/api/desktop/status",
-                    headers={"Cookie": f"silo_desktop_session={ctx.cookies()[0]['value']}"},
+                    headers={"Cookie": session_cookie},
                 )
                 status_obj = json.loads(raw_st.decode("utf-8"))
                 assert status_obj["pid"] == app_pid and status_obj["inProcess"] is True and status_obj["nativeWebView"] is True
-                print(f"  [OK] FolderA -> FolderB switched hot in same PID {app_pid}")
+                print(f"  [OK] FolderA -> FolderB switched hot in same PID {app_pid} and rendered in Snapshot explorer")
 
-                # Step B: Flip capability switches live and verify media port protocols toggle dynamically
+                # Step B: Flip Sharing toggles via row labels and verify media port protocols toggle dynamically
                 assert http_req(f"{media_base}/webdav/", method="OPTIONS")[0] == 404
-                assert http_req(f"{media_base}/rest/ping.view?u=silo&p=x&v=1.16.1&c=e2e&f=json")[0] == 404
                 assert http_req(f"{media_base}/dlna/device.xml")[0] == 404
+                assert http_req(f"{media_base}/list/rss/")[0] == 404
+                assert http_req(f"{media_base}/list/opds/")[0] == 404
+                assert http_req(f"{media_base}/s3/")[0] == 404
 
-                for sel in ("#capWebDAV", "#capSubsonic", "#capDLNA", "#capReadOnly", "#capInbox"):
-                    page.locator(sel).check()
-                    page.wait_for_function("() => document.getElementById('applyStatePill')?.hidden === true", timeout=8000)
+                for cap_id in ("capDLNA", "capWebDAV", "capRSS", "capOPDS", "capS3API"):
+                    page.locator(f"label[for='{cap_id}']").click()
+                    time.sleep(0.25)
 
-                # Wait briefly for in-process listener reload to settle
                 deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline:
                     if (
                         http_req(f"{media_base}/webdav/", method="OPTIONS")[0] == 200
-                        and http_req(f"{media_base}/rest/ping.view?u=silo&p=x&v=1.16.1&c=e2e&f=json")[0] == 200
                         and http_req(f"{media_base}/dlna/device.xml")[0] == 200
+                        and http_req(f"{media_base}/list/rss/")[0] == 200
+                        and http_req(f"{media_base}/list/opds/")[0] == 200
+                        and http_req(f"{media_base}/s3/")[0] == 200
                     ):
                         break
                     time.sleep(0.15)
                 assert http_req(f"{media_base}/webdav/", method="OPTIONS")[0] == 200, "WebDAV toggle did not enable /webdav/"
-                assert http_req(f"{media_base}/rest/ping.view?u=silo&p=x&v=1.16.1&c=e2e&f=json")[0] == 200, "Subsonic toggle did not enable /rest/"
                 assert http_req(f"{media_base}/dlna/device.xml")[0] == 200, "DLNA toggle did not enable /dlna/device.xml"
+                assert http_req(f"{media_base}/list/rss/")[0] == 200, "Podcast RSS toggle did not enable /list/rss/"
+                assert http_req(f"{media_base}/list/opds/")[0] == 200, "OPDS toggle did not enable /list/opds/"
+                assert http_req(f"{media_base}/s3/")[0] == 200, "S3 API toggle did not enable /s3/"
+                print("  [OK] Live Granary Amber Sharing switches (DLNA, WebDAV, Podcast RSS, OPDS, S3 API) verified")
 
-                mp_ro, ct_ro = build_multipart("blocked.txt", b"no")
-                assert http_req(f"{media_base}/upload/", method="POST", headers={"Content-Type": ct_ro}, body=mp_ro)[0] == 403
-                mp_in, ct_in = build_multipart("guest.txt", b"welcome")
-                assert http_req(f"{media_base}/inbox/?user=guest", method="POST", headers={"Content-Type": ct_in}, body=mp_in)[0] == 201
-                print("  [OK] Live capability switches (WebDAV, Subsonic, DLNA, Read-Only, Inbox) verified")
-
-                # Step C: Enable Wi-Fi / LAN, enlarge QR modal, rasterize to PNG, and optically decode via zbarimg
-                page.locator("#capAllowLAN").check()
-                page.wait_for_function("() => document.getElementById('applyStatePill')?.hidden === true", timeout=8000)
-                page.locator("#showQrModalBtn").click()
-                page.locator("#qrModal:not([hidden])").wait_for(timeout=5000)
+                # Step C: Verify inline 220x220 QR card in sidebar, rasterize to PNG, and optically decode via zbarimg
                 page.wait_for_function(
-                    "() => { const img = document.getElementById('qrModalImg'); return img && img.complete && img.naturalWidth > 64; }",
+                    "() => { const img = document.getElementById('qrImg'); return img && img.complete && img.naturalWidth >= 220; }",
                     timeout=8000,
                 )
                 qr_png = root / "qr.png"
-                page.locator("#qrModalImg").screenshot(path=str(qr_png))
+                page.locator("#qrImg").screenshot(path=str(qr_png))
                 zb = subprocess.run(["zbarimg", "--quiet", "--raw", str(qr_png)], capture_output=True, text=True, check=True)
                 decoded_url = zb.stdout.strip()
                 assert decoded_url.startswith("http://") and f":{media_port}/" in decoded_url, f"Unexpected QR payload: {decoded_url!r}"
                 st_qr, _ = http_req(decoded_url)
                 assert st_qr == 200, f"Decoded QR URL {decoded_url} returned HTTP {st_qr}"
-                page.locator("#closeQrModalBtn").click()
-                print(f"  [OK] QR Code optically decoded via zbarimg -> {decoded_url} (HTTP 200)")
-
-                # Step D: Quit confirmation modal (Cancel keeps alive, Confirm shuts down cleanly with exit 0)
-                page.locator("#quitAppBtn").click()
-                page.locator("#quitModal:not([hidden])").wait_for(timeout=5000)
-                page.locator("#cancelQuitModalBtn").click()
-                assert http_req(f"{media_base}/health")[0] == 200, "Server stopped after Cancel Quit!"
+                print(f"  [OK] 220px QR Card optically decoded via zbarimg -> {decoded_url} (HTTP 200)")
 
                 assert not errs, f"Desktop UI Playwright errors: {errs}"
 
-                page.locator("#quitAppBtn").click()
-                page.locator("#quitModal:not([hidden])").wait_for(timeout=5000)
-                page.locator("#confirmQuitModalBtn").click()
+                # Step D: Clean quit via authenticated control plane (exit 0 + instance file cleanup)
+                st_q, _ = http_req(
+                    f"{rec['controlUrl']}/api/desktop/quit",
+                    method="POST",
+                    headers={"Cookie": session_cookie},
+                )
+                assert st_q == 200
 
                 exit_code = proc.wait(timeout=10)
                 assert exit_code == 0, f"Expected exit code 0 on Quit Silo, got {exit_code}"
                 assert not instance_file.exists(), "desktop-instance.json was not cleaned up on quit!"
                 browser.close()
-                print("  [OK] Styled Quit modal Cancel/Confirm lifecycle verified (clean exit 0)")
+                print("  [OK] Clean desktop shutdown lifecycle verified (exit 0)")
         finally:
             if proc.poll() is None:
                 proc.kill()

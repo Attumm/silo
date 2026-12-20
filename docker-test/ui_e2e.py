@@ -44,16 +44,42 @@ def run_ui_e2e() -> None:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
 
-        # 1. Root Chooser (/)
-        ctx = browser.new_context()
+        # 1. Root Responsive Granary Amber Web UI (/) — Phone (390x844) & Tablet (1180x820)
+        ctx = browser.new_context(viewport={"width": 390, "height": 844})
         page = ctx.new_page()
         errs: list[str] = []
-        attach_strict_guards(page, "/", errs)
+        attach_strict_guards(page, "/ (phone)", errs)
         page.goto(f"{SILO_URL}/", wait_until="networkidle")
-        assert page.locator("a.card").count() == 5, "Expected 5 frontend cards on /"
-        assert not errs, f"Errors on /: {errs}"
+        page.locator(".file-item", has_text="Movies").wait_for(timeout=10000)
+        assert "Connected" in page.locator("#phoneConnLabel").inner_text()
+        assert_no_sidecar_leak(page.locator("#fileList").inner_text(), "/ (phone)")
+        page.locator(".file-item", has_text="Movies").click()
+        page.locator(".file-item", has_text="SciFi").wait_for(timeout=10000)
+        page.locator(".file-item", has_text="SciFi").click()
+        p_vid = page.locator(".file-item", has_text="preview.webm")
+        p_vid.wait_for(timeout=10000)
+        p_vid.click()
+        page.wait_for_function(
+            "() => { const v = document.querySelector('#mediaStage video'); return v && v.readyState >= 2 && v.videoWidth === 1280; }",
+            timeout=10000,
+        )
+        page.locator("#playerMoreBtn").click()
+        page.locator("#openInSheet:not([hidden])").wait_for(timeout=5000)
+        assert "VLC" in page.locator("#openInList").inner_text()
+        page.locator("#cancelSheetBtn").click()
+        assert not errs, f"Errors on / (phone): {errs}"
         ctx.close()
-        print("  [OK] / (Chooser landing page — 5 cards, 0 errors)")
+
+        ctx_tab = browser.new_context(viewport={"width": 1180, "height": 820})
+        page_tab = ctx_tab.new_page()
+        errs_tab: list[str] = []
+        attach_strict_guards(page_tab, "/ (tablet)", errs_tab)
+        page_tab.goto(f"{SILO_URL}/", wait_until="networkidle")
+        page_tab.locator("#categoryRail").wait_for(timeout=10000)
+        page_tab.locator(".file-item", has_text="Movies").wait_for(timeout=10000)
+        assert not errs_tab, f"Errors on / (tablet): {errs_tab}"
+        ctx_tab.close()
+        print("  [OK] / (Granary Amber Phone 390x844 + Tablet 1180x820, 1280x720 <video> decoded, Open in… sheet, 0 errors)")
 
         # 2. /modern/ (Full 360 UI + Deep-link into Movies/SciFi + preview.webm player + WebVTT + enriched ShadowMeta)
         ctx = browser.new_context()

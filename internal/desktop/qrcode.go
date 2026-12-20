@@ -79,8 +79,14 @@ func qrRSRemainder(data []byte, degree int) []byte {
 }
 
 // RenderQRSVG encodes text (up to 134 UTF-8 bytes) as a standards-compliant
-// ISO/IEC 18004 QR Code SVG using 100% Go stdlib.
+// ISO/IEC 18004 QR Code SVG (4-module quiet zone, Granary Amber #1C1917 modules on #FFFFFF) using 100% Go stdlib.
 func RenderQRSVG(text string) (string, error) {
+	return RenderQRSVGThemed(text, false)
+}
+
+// RenderQRSVGThemed encodes text as an ISO/IEC 18004 QR Code SVG with a 4-module quiet zone.
+// Modules are always #1C1917 on a light surface (#FFFFFF in light mode, #F5F0E8 in dark mode).
+func RenderQRSVGThemed(text string, darkTheme bool) (string, error) {
 	payload := []byte(text)
 	if len(payload) == 0 {
 		return "", errors.New("qr payload cannot be empty")
@@ -274,14 +280,18 @@ func RenderQRSVG(text string) (string, error) {
 	}
 	_ = bestMask
 
-	// 6. Render crisp scalable SVG with 3-module quiet zone
-	const quiet = 3
+	// 6. Render crisp scalable 220x220 SVG with full 4-module ISO/IEC 18004 quiet zone
+	const quiet = 4
 	view := n + quiet*2
+	bgHex := "#FFFFFF"
+	if darkTheme {
+		bgHex = "#F5F0E8"
+	}
 	var sb strings.Builder
 	sb.Grow(4096)
-	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges">`, view, view)
-	fmt.Fprintf(&sb, `<rect width="%d" height="%d" rx="2" fill="#ffffff"/>`, view, view)
-	sb.WriteString(`<path fill="#0f172a" d="`)
+	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 %d %d" shape-rendering="crispEdges">`, view, view)
+	fmt.Fprintf(&sb, `<rect width="%d" height="%d" rx="2" fill="%s"/>`, view, view, bgHex)
+	sb.WriteString(`<path fill="#1C1917" d="`)
 	for r := 0; r < n; r++ {
 		for c := 0; c < n; c++ {
 			if bestGrid[r][c] {
