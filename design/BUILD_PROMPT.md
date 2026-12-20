@@ -1,4 +1,4 @@
-# Build Prompt: Silo Desktop "Granary Amber" Redesign
+# Build Prompt: Silo "Granary Amber" Redesign (Desktop + Phone + Tablet)
 
 > Copy everything below the line into a fresh build agent.
 
@@ -132,7 +132,7 @@ python3 scripts/e2e_artifacts.py --verify-desktop-dir dist/desktop
 Afterwards, remove any `internal/server/testdata`, `internal/syncer/testdata`, `testdata` or `scripts/__pycache__` the hooks create.
 
 ## Landing
-1. Push `feat/desktop-granary-amber` and open a PR to `main` titled "Desktop: Granary Amber redesign + file explorer + new icon". The description must cover:
+1. Push `feat/desktop-granary-amber` and open a PR to `main` titled "Granary Amber redesign: desktop + file explorer + phone/tablet + new icon". The description must cover:
    - before and after screenshots (light and dark)
    - the token checklist
    - the new tests added
