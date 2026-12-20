@@ -652,6 +652,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		Release:        release,
 		Invoke: syscall.NewCallback(func(this, hr uintptr, ctl *iCoreWebView2Controller) uintptr {
 			if int32(hr) < 0 || ctl == nil {
+				if winCb != nil {
+					_ = os.WriteFile(filepath.Join(winCb.ConfigDir(), "webview2-error.txt"), []byte(fmt.Sprintf("CreateCoreWebView2Controller failed: HRESULT 0x%08X", uint32(hr))), 0o600)
+				}
 				return 0
 			}
 			syscall.SyscallN(ctl.vtbl.AddRef, uintptr(unsafe.Pointer(ctl)))
@@ -683,6 +686,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		Release:        release,
 		Invoke: syscall.NewCallback(func(this, hr uintptr, env *iCoreWebView2Environment) uintptr {
 			if int32(hr) < 0 || env == nil {
+				if winCb != nil {
+					_ = os.WriteFile(filepath.Join(winCb.ConfigDir(), "webview2-error.txt"), []byte(fmt.Sprintf("CreateCoreWebView2Environment failed: HRESULT 0x%08X", uint32(hr))), 0o600)
+				}
 				return 0
 			}
 			syscall.SyscallN(env.vtbl.CreateCoreWebView2Controller, uintptr(unsafe.Pointer(env)), hwnd, uintptr(unsafe.Pointer(ctlCallbackHold)))
@@ -702,6 +708,10 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 	userDataDir := filepath.Join(cfgDir, "WebView2Data")
 	_ = os.MkdirAll(userDataDir, 0o700)
 
+	if os.Getenv("CI") != "" && os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
+		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--no-sandbox --disable-gpu")
+	}
+
 	hr, _, _ := createProc.Call(
 		1,
 		0,
@@ -710,6 +720,9 @@ func initWebView2InWindow(hwnd uintptr, targetURL string) error {
 		uintptr(unsafe.Pointer(envCallbackHold)),
 	)
 	if int32(hr) < 0 {
+		if cfgDir != "" {
+			_ = os.WriteFile(filepath.Join(cfgDir, "webview2-error.txt"), []byte(fmt.Sprintf("CreateWebViewEnvironmentWithOptionsInternal sync call failed: HRESULT 0x%08X (dll=%s)", uint32(hr), dllPath)), 0o600)
+		}
 		return fmt.Errorf("CreateWebViewEnvironmentWithOptionsInternal failed (HRESULT 0x%X)", uint32(hr))
 	}
 	return nil
@@ -965,7 +978,6 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	winStyle := uintptr(wsOverlappedWindow | wsVisible)
 	showCmd := uintptr(swShow)
 	if os.Getenv("SILO_DESKTOP_BACKGROUND") == "1" {
-		winStyle = uintptr(wsOverlappedWindow)
 		showCmd = uintptr(swShowNoActivate)
 	}
 

@@ -97,8 +97,15 @@ func decodeSubPath(r *http.Request, mountPrefix string) (string, error) {
 	return "/" + strings.Join(segs, "/"), nil
 }
 
+func drainSmallUnreadBody(r *http.Request) {
+	if r != nil && r.Body != nil && r.ContentLength >= 0 && r.ContentLength <= 64<<10 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(r.Body, 64<<10))
+	}
+}
+
 func (s *Service) verifyWriteAccess(w http.ResponseWriter, r *http.Request) bool {
 	if s.Cfg.Get("readonly") == "true" {
+		drainSmallUnreadBody(r)
 		s.ErrorResponse(w, "Server is in read-only mode", http.StatusForbidden)
 		return false
 	}
@@ -118,6 +125,7 @@ func (s *Service) verifyWriteAccess(w http.ResponseWriter, r *http.Request) bool
 		}
 		return true
 	}
+	drainSmallUnreadBody(r)
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>Access Denied</Message></Error>`))
@@ -346,6 +354,7 @@ func (s *Service) Handler(w http.ResponseWriter, r *http.Request) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
+		drainSmallUnreadBody(r)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }

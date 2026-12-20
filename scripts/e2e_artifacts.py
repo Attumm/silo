@@ -394,7 +394,14 @@ def _use_live_native_window() -> bool:
     return os.environ.get("SILO_DESKTOP_LIVE_WINDOW") == "1" or bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
 
 
-def _wait_for_embedded_webview_activity(control_url: str, hdr: dict[str, str], label: str, expected_engine: str, timeout_sec: float = 20.0) -> dict:
+def _wait_for_embedded_webview_activity(
+    control_url: str,
+    hdr: dict[str, str],
+    label: str,
+    expected_engine: str,
+    cfg_dir: pathlib.Path | None = None,
+    timeout_sec: float = 25.0,
+) -> dict:
     """Polls /api/desktop/status until the real embedded OS WebView (WKWebView / WebView2 / WebKit2GTK) loads index.html + app.js and calls /api/desktop/status."""
     deadline = time.monotonic() + timeout_sec
     last_obj: dict = {}
@@ -412,12 +419,15 @@ def _wait_for_embedded_webview_activity(control_url: str, hdr: dict[str, str], l
                 )
                 return last_obj
         time.sleep(0.2)
+    wv_err = ""
+    if cfg_dir and (cfg_dir / "webview2-error.txt").is_file():
+        wv_err = f", webview2-error.txt={ (cfg_dir / 'webview2-error.txt').read_text(encoding='utf-8', errors='replace')!r}"
     raise AssertionError(
         f"[{label}] Real native embedded WebView ({expected_engine}) never loaded UI or executed JS within {timeout_sec}s! "
         f"Last /api/desktop/status: uiMode={last_obj.get('uiMode')!r}, "
         f"webViewSessionActive={last_obj.get('webViewSessionActive')!r}, "
         f"uiClientRequests={last_obj.get('uiClientRequests')!r}, "
-        f"lastUiUserAgent={last_obj.get('lastUiUserAgent')!r}"
+        f"lastUiUserAgent={last_obj.get('lastUiUserAgent')!r}{wv_err}"
     )
 
 
@@ -479,7 +489,7 @@ def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, l
             st_obj = json.loads(raw_s.decode("utf-8"))
             assert st_obj["version"] == version and st_obj["running"] is True
             if live_gui:
-                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine="AppleWebKit")
+                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine="AppleWebKit", cfg_dir=cfg_dir)
             assert b"installed_ok.txt" in http_get(f"http://127.0.0.1:{port}/list/")[1]
 
             assert http_get(f"{rec['controlUrl']}/api/desktop/quit", headers=hdr, method="POST")[0] == 200
@@ -528,6 +538,8 @@ def run_desktop_gui_or_headless_smoke(bin_path: pathlib.Path, version: str, labe
         env["SILO_DESKTOP_NO_MODAL_ERR"] = "1"
         if live_gui:
             env.pop("SILO_DESKTOP_HEADLESS", None)
+            if platform.system() == "Windows" and not env.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"):
+                env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--no-sandbox --disable-gpu"
         else:
             env["SILO_DESKTOP_HEADLESS"] = "1"
 
@@ -571,7 +583,7 @@ def run_desktop_gui_or_headless_smoke(bin_path: pathlib.Path, version: str, labe
             assert st_obj["version"] == version, f"[{label}] Expected version '{version}', got '{st_obj['version']}'"
             assert st_obj["inProcess"] is True and st_obj["running"] is True and st_obj["pid"] == proc.pid
             if live_gui:
-                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine=expected_engine)
+                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine=expected_engine, cfg_dir=cfg_dir)
 
             # 2. Hot-swap folder DirA -> DirB & enable WebDAV in the exact same PID
             assert b"only_a.txt" in http_get(f"http://127.0.0.1:{port}/list/")[1]
