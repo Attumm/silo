@@ -175,6 +175,81 @@ CLI_SPECS = [
 ]
 
 
+def build_cli_release_python(cli_dir: pathlib.Path, version: str) -> None:
+    """Cross-compiles all 7 static CLI archives + SHA256SUMS + store manifests natively in Python (for Windows hosts)."""
+    cli_dir.mkdir(parents=True, exist_ok=True)
+    targets = [
+        ("darwin", "arm64", "", "darwin_arm64", "tar.gz", "silo"),
+        ("darwin", "amd64", "", "darwin_amd64", "tar.gz", "silo"),
+        ("linux", "amd64", "", "linux_amd64", "tar.gz", "silo"),
+        ("linux", "arm64", "", "linux_arm64", "tar.gz", "silo"),
+        ("linux", "arm", "7", "linux_armv7", "tar.gz", "silo"),
+        ("windows", "amd64", "", "windows_amd64", "zip", "silo.exe"),
+        ("windows", "arm64", "", "windows_arm64", "zip", "silo.exe"),
+    ]
+    sums: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="silo-win-cli-") as stg_tmp:
+        stg_root = pathlib.Path(stg_tmp)
+        for goos, goarch, goarm, label, ext, bin_name in targets:
+            pkg_name = f"silo_{version}_{label}"
+            stage_dir = stg_root / pkg_name
+            stage_dir.mkdir(parents=True, exist_ok=True)
+            bin_out = stage_dir / bin_name
+
+            env = os.environ.copy()
+            env["CGO_ENABLED"] = "0"
+            env["GOOS"] = goos
+            env["GOARCH"] = goarch
+            if goarm:
+                env["GOARM"] = goarm
+            else:
+                env.pop("GOARM", None)
+
+            subprocess.run(
+                [
+                    "go", "build", "-trimpath",
+                    f"-ldflags=-s -w -buildid= -X github.com/Attumm/silo/internal/config.buildVersion={version}",
+                    "-o", str(bin_out), "./cmd/silo",
+                ],
+                cwd=str(ROOT),
+                env=env,
+                check=True,
+            )
+            shutil.copy2(ROOT / "LICENSE", stage_dir / "LICENSE")
+            shutil.copy2(ROOT / "README.md", stage_dir / "README.md")
+
+            archive_path = cli_dir / f"{pkg_name}.{ext}"
+            if ext == "tar.gz":
+                with tarfile.open(archive_path, "w:gz") as tf:
+                    for fname in (bin_name, "LICENSE", "README.md"):
+                        fp = stage_dir / fname
+                        ti = tarfile.TarInfo(name=fname)
+                        ti.size = fp.stat().st_size
+                        ti.mtime = 1767225600
+                        ti.mode = 0o755 if fname == bin_name else 0o644
+                        with open(fp, "rb") as fobj:
+                            tf.addfile(ti, fobj)
+            else:
+                with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for fname in (bin_name, "LICENSE", "README.md"):
+                        fp = stage_dir / fname
+                        zi = zipfile.ZipInfo(fname, date_time=(2026, 1, 1, 0, 0, 0))
+                        zi.compress_type = zipfile.ZIP_DEFLATED
+                        zi.external_attr = (0o755 if fname.endswith(".exe") else 0o644) << 16
+                        zf.writestr(zi, fp.read_bytes())
+
+            digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+            sums.append(f"{digest}  {archive_path.name}")
+
+    sums_path = cli_dir / "SHA256SUMS"
+    sums_path.write_text("\n".join(sorted(sums, key=lambda s: s.split()[1])) + "\n", encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "render_store_manifests.py"), version, str(sums_path), str(cli_dir / "stores")],
+        cwd=str(ROOT),
+        check=True,
+    )
+
+
 def verify_cli_archives(cli_dir: pathlib.Path, version: str) -> None:
     banner(f"A1..A7: Verifying 7 Cross-OS Static CLI Archives (v{version})")
     host_sys = platform.system().lower()
@@ -643,8 +718,8 @@ def verify_manifests_and_docs_parity(cli_dir: pathlib.Path, version: str, combin
     )
     print(f"  [OK] docs.js matches all 15 release filenames 1-to-1; SHA256SUMS ({len(recorded)} files) & store manifests verified")
 
-    if shutil.which("hugo"):
-        subprocess.run([str(ROOT / "scripts" / "build_docs.sh")], cwd=str(ROOT), check=True)
+    if platform.system() != "Windows" and shutil.which("hugo"):
+        subprocess.run(["bash", str(ROOT / "scripts" / "build_docs.sh")], cwd=str(ROOT), check=True)
         print("  [OK] Hugo documentation site built cleanly (--minify --panicOnWarning)")
 
 
@@ -674,9 +749,12 @@ def main() -> None:
         desk_out = work / "desktop"
 
         # Build 7 static CLI archives + SHA256SUMS + store manifests
-        env = os.environ.copy()
-        env["OUT_DIR"] = str(cli_out)
-        subprocess.run([str(ROOT / "scripts" / "build_release.sh"), ver], cwd=str(ROOT), env=env, check=True)
+        if platform.system() == "Windows":
+            build_cli_release_python(cli_out, ver)
+        else:
+            env = os.environ.copy()
+            env["OUT_DIR"] = str(cli_out)
+            subprocess.run(["bash", str(ROOT / "scripts" / "build_release.sh"), ver], cwd=str(ROOT), env=env, check=True)
         verify_cli_archives(cli_out, ver)
 
         # Build Native Desktop packages (.dmg on macOS, .exe everywhere, .deb + .AppImage on Linux or Docker)

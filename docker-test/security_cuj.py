@@ -79,13 +79,15 @@ class SiloProcess:
         self.bin_path = bin_path
         self.args = args
         self.env = os.environ.copy()
-        # Strip any ambient lowercase silo env vars so tests stay hermetic
-        for k in (
+        # Strip any ambient silo env vars (case-insensitively so Windows never sees duplicate-case keys)
+        silo_keys = {
             "base", "host", "sync", "readonly", "inbox", "apikey", "cors",
             "remux", "dlna", "dlna-name", "subsonic", "webdav", "s3-api",
             "probe", "enrich", "external-url", "tls-cert", "tls-key", "backend",
-        ):
-            self.env.pop(k, None)
+        }
+        for existing_key in list(self.env):
+            if existing_key.lower() in silo_keys:
+                self.env.pop(existing_key, None)
         if env_overrides:
             self.env.update(env_overrides)
         self.cwd = cwd or tempfile.gettempdir()
@@ -139,17 +141,18 @@ def generate_self_signed_cert(cert_dir: pathlib.Path) -> tuple[pathlib.Path, pat
     openssl_bin = shutil.which("openssl")
     if not openssl_bin:
         raise RuntimeError("openssl is required on PATH for CUJ 6 native TLS verification")
-    subprocess.run(
+    res = subprocess.run(
         [
             openssl_bin, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", str(key_path), "-out", str(cert_path),
             "-days", "1", "-subj", "/CN=127.0.0.1",
             "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
         ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
     )
+    if res.returncode != 0:
+        raise RuntimeError(f"openssl req failed ({res.returncode}): {res.stderr}")
     return cert_path, key_path
 
 
