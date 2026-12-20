@@ -5,6 +5,7 @@
 
 - **Main theme:** Light (white). **Second theme:** Dark (matching).
 - **Layout:** V2 + File Explorer, with three panes: control sidebar, file explorer and preview.
+- **Phone & tablet:** the web UI opened after scanning the QR code, in the same style (§4).
 - **Icon:** an amber folder fanning out to three teal device nodes.
 
 | Light (main) | Dark (second) |
@@ -116,3 +117,51 @@
 | `icon/tray-16.png`, `tray-22.png`, `tray-32.png`, `tray-master.jpg` | Menu bar / system tray |
 
 **Before shipping:** vectorize the glyph to SVG (folder + 3 nodes) for crisp exports at every size.
+
+---
+
+## 4. Phone & Tablet (web UI opened after scanning the QR code)
+
+These screens use the same locked Granary Amber tokens (§1) and the same file-type colors (§1). Light is the main theme and dark is the matching version. They contain no desktop sidebar and no QR card, because a device that scanned the code is already connected.
+
+### Breakpoints
+
+| Name | Viewport width | Layout |
+|---|---|---|
+| **Phone** | **< 600px** | Single column. Bottom tab bar, filter chips, full-screen player, "Open in…" bottom sheet. |
+| **Tablet** | **600–1199px** | Two panes: list (about 45%) and preview (about 55%), plus a collapsible 200px category rail. Below 900px, or in portrait, the rail collapses to a 72px icon rail. |
+| **Desktop** | **≥ 1200px** | The locked V2 explorer: 300px sidebar, list, and preview (§2). |
+
+### Phone (390 × 844)
+
+**Light (main): Browse · Player · Open in…**
+![Phone light](mockups/phone-light.jpg)
+**Dark**
+![Phone dark](mockups/phone-dark.jpg)
+
+### Tablet (1180 × 820, landscape)
+
+**Light (main)**
+![Tablet light](mockups/tablet-light.jpg)
+**Dark**
+![Tablet dark](mockups/tablet-dark.jpg)
+
+### Component rules
+
+| Component | Rule |
+|---|---|
+| **Top bar** (phone) | 56px tall. "Silo" title, then a teal `secondary` dot with the label "Connected" (red `error` with "Disconnected" when offline). Detail views show a back chevron and the breadcrumb. |
+| **Breadcrumb** | One line. On phone, collapse the middle segments into "…" so the current folder name is always visible. Each segment is at least a 44px tap target. |
+| **Search** | 44px field, `border-strong` outline, 12px radius. The phone tab bar's "Search" tab focuses this field. |
+| **Filter chips** (phone) | 36px visible height with a 44px hit area, scroll horizontally: All / Video / Music / Photos / Books. Selected chip: `text` fill with an inverse label. Light: `#1C1917` chip with white text (17.5:1). Dark: `#F5F0E8` chip with dark text. Amber is never used for chips. |
+| **List row** | **64px on phone, 72px on tablet** (more than the 44px minimum). Layout: 24px type icon on a 40px tinted tile, name (16px, `text`, truncated at the end), then a muted meta line ("1.2 GB" or "Folder · 14 items"). The whole row is the tap target. Long-press opens the "Open in…" sheet. Selected row on tablet: `#FEF3C7` (light) or `#2A2416` (dark), with a 3px amber left edge. |
+| **Bottom tab bar** (phone) | 56px plus the bottom safe-area inset. Three tabs (Browse, Recent, Search), each with a 24px icon and a 12px label. The active tab uses `primary` for icon and label: `#B45309` light (4.7:1) or `#FBBF24` dark. Inactive tabs use `text-muted`. Category filtering is done with the chips, not with extra tabs. |
+| **Player / preview** | Video fills the full width at 16:9. Scrub bar uses `primary` for progress, with a 44px touch area for the thumb. Then the title, the meta line, and a details card (Format, Resolution, Date added). Music: square cover art, play/skip controls, same actions. |
+| **Actions** (phone) | Placed in the bottom third so they are easy to reach with a thumb. **Play** is a full-width 52px `primary` button, the only amber fill in the view. Below it, **Download** and **Share** as half-width 48px outline buttons with a `border-strong` border. The ⋯ menu also opens "Open in…". |
+| **"Open in…" sheet** | Slides up from the bottom. 24px top radius, a 36×5px grab handle, and a scrim at 40% `#000`. Sheet background is `surface` (light) or `surface-elevated` (dark). Rows are 56px: VLC (.xspf), Music app (Subsonic), Podcast app (RSS), E-reader (OPDS), Files (WebDAV), Copy link. The list is context-aware: video files put VLC first, books put the e-reader first. Then a full-width 52px Cancel outline button. Close by swiping down, tapping the scrim, or pressing ✕. Focus is trapped inside the sheet while it is open. |
+| **Tablet rail** | 200px with labels (collapsible to a 72px icon rail): All / Video / Music / Photos / Books. Selected item uses a tint (`#FEF3C7` or `#2A2416`) with a `text` label, never a solid amber fill. "Connected" status is pinned at the bottom. |
+| **Tablet preview pane** | Player, title, meta, then a full-width 52px **Play** button (`primary`) and two outline buttons, **Download** and **Open in…**. "Open in…" appears as a popover anchored to the button on tablet, and as a bottom sheet on phone. |
+| **Touch & accessibility** | All targets at least 44 × 44px with at least 8px between them. Text sizes follow the user's system font-size setting. Every color pair above meets the §1 AA ratios. The focus ring is 2px teal with an offset. Respect `prefers-reduced-motion` for the sheet animation and `prefers-color-scheme` for the light/dark theme. |
+
+> [!NOTE]
+> I inspected all four images for artifacts and found none in the delivered versions. My first tablet render broke two rules: the selected rail item was a solid amber fill, competing with Play, and the video icons were amber. I corrected both by editing that image, so the tablet mockups follow the type colors and the one-primary-action rule. The orange cone next to VLC in the sheet is VLC's own app icon, not a Silo color.

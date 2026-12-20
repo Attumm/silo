@@ -5,7 +5,7 @@
 ---
 
 ## Role
-You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Granary Amber design for the Silo desktop app. Use exactly what the spec says. Don't add features, don't add pages, and don't make design decisions of your own.
+You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Granary Amber design for the Silo desktop app and for the phone and tablet web UI. Use exactly what the spec says. Don't add features, don't add pages, and don't make design decisions of your own.
 
 ## Repository
 - Local: `/Users/mbijman/Development/silo` (GitHub: `Attumm/silo`, default branch `main`).
@@ -14,7 +14,7 @@ You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Gr
 
 ## Source of truth (read first; do not change)
 1. `design/DESIGN.md`: color tokens (light main, dark second), layout, states, QR card, icon spec. **Where a mockup and the tokens differ, the tokens win.**
-2. `design/mockups/v2-explorer-light.jpg` (main) and `design/mockups/v2-explorer-dark.jpg` (second).
+2. `design/mockups/v2-explorer-light.jpg` (main) and `design/mockups/v2-explorer-dark.jpg` (second). For phone and tablet: `design/mockups/phone-light.jpg`, `phone-dark.jpg`, `tablet-light.jpg` and `tablet-dark.jpg` (DESIGN.md §4).
 3. `design/icon/*`: final icon assets. `icon-1024.png` is the master, `icon-16.png` is hand-pixeled (use it as-is, don't downscale), and `tray-16/22/32.png` are the tray templates.
 
 ## What to build
@@ -65,6 +65,30 @@ You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Gr
 - Window and app icon on Windows (`createSiloWinIcon`) and the Linux `.desktop` `Icon=`.
 - Docs favicon (`docs/`) and the README screenshot: optional, and only once the app is built. Don't change site content otherwise.
 
+### D. Phone & tablet web UI (DESIGN.md §4)
+This is the web UI the QR code URL opens. Restyle Silo's default web UI (the page served at `/`) to be responsive in the same tokens. Keep the other bundled web UIs working and unchanged.
+- **Breakpoints:**
+  - Phone below 600px
+  - Tablet 600–1199px
+  - Desktop 1200px and up
+- **Phone:**
+  - 56px top bar with the teal "Connected" status
+  - breadcrumb with the middle segments collapsed
+  - 44px search field
+  - filter chips All / Video / Music / Photos / Books, using a `text` fill and never amber
+  - 64px list rows; long-press opens "Open in…"
+  - 56px bottom tab bar (Browse / Recent / Search) plus the safe area
+  - full-screen player
+  - **Play** is a full-width 52px amber button. **Download** and **Share** are 48px outline buttons.
+  - "Open in…" bottom sheet with 56px rows: VLC (.xspf), Music app (Subsonic), Podcast (RSS), E-reader (OPDS), Files (WebDAV), Copy link. The best app comes first based on file type. 52px Cancel button.
+- **Tablet:**
+  - 200px category rail (72px icon rail below 900px or in portrait), using a tinted selection and never solid amber
+  - list at about 45% with 72px rows, preview at about 55%
+  - Play, Download, and Open in… as a popover
+- Every tap target at least 44×44px with 8px spacing. Respect `prefers-reduced-motion` and `prefers-color-scheme`. Focus is trapped in the sheet while it is open.
+- **No desktop sidebar or QR card on phone or tablet.**
+- The data comes only from the existing Snapshot-backed API (same rule as B). The "Open in…" links use the existing `/list/xspf/`, `/list/rss/`, `/list/opds/`, `/rest`, `/webdav` endpoints.
+
 ## Hard constraints
 - `go.mod` keeps **0 external dependencies**. No npm, no frameworks, no Electron. Plain HTML/CSS/JS only.
 - **Never modify, weaken, skip or delete existing tests** (`*_test.go`, `docker-test/*`, `scripts/*cuj*.py`, `scripts/e2e_artifacts.py` checks, CI gates).
@@ -93,8 +117,9 @@ You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Gr
    - the `.icns` contains all sizes and the 16px entry is byte-identical to `design/icon/icon-16.png`
    - the `.ico` has at least 16/32/48/256 entries
    - the tray template is embedded
-4. **Visual check:** take screenshots of the running desktop UI (light and dark, 1280×960 and 1024×760) and save them to `design/screenshots/` for the verifiers.
-5. Wire the new tests into `scripts/quality-gate.sh` and the existing CI `ci.yml` jobs. Add tests only; don't remove anything.
+4. **Visual check:** take screenshots of the running desktop UI (light and dark, 1280×960 and 1024×760), plus the web UI at phone (390×844) and tablet (1180×820) sizes in light and dark: browse, player and the "Open in…" sheet. Save them to `design/screenshots/` for the verifiers.
+5. **Responsive UI contract test:** check that the web UI has the 600px and 1200px breakpoints, the tab bar, the chips, 64/72px rows, at least 44px targets, the sheet, and that no amber fill is used except Play.
+6. Wire the new tests into `scripts/quality-gate.sh` and the existing CI `ci.yml` jobs. Add tests only; don't remove anything.
 
 ## Local verification (must be green before you push)
 ```bash
@@ -138,6 +163,7 @@ Compare `design/screenshots/*` against `design/DESIGN.md` and the mockups. Check
 - the QR card is about 220px with room around it
 - toggles are teal, and the dark ON toggle is `#2DD4BF`
 - the new icon is in the dock, taskbar and tray at 16/32px
+- phone and tablet match the §4 mockups: tab bar, chips, sheet, two-pane tablet, at least 44px targets
 - WCAG AA contrast is met
 
 Verdict: PASS or FAIL with screenshot evidence.
