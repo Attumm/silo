@@ -229,12 +229,7 @@ jobs:
           path: prebuilt/desktop
 
       - name: Launch pre-built Windows .exe Desktop app & unpacked .zip CLI on Windows
-        run: |
-          python scripts/e2e_artifacts.py \
-            --skip-docker \
-            --version "${{ needs.build-binaries.outputs.version }}" \
-            --verify-cli-dir prebuilt/cli \
-            --verify-desktop-dir prebuilt/desktop
+        run: python scripts/e2e_artifacts.py --skip-docker --version "${{ needs.build-binaries.outputs.version }}" --verify-cli-dir prebuilt/cli --verify-desktop-dir prebuilt/desktop
 
   publish-github-release:
     name: "Publish GitHub Release & SLSA Provenance"
