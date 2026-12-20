@@ -17,6 +17,28 @@ You are a **Senior Go + Desktop UI Engineer**. Build the approved, **LOCKED** Gr
 2. `design/mockups/v2-explorer-light.jpg` (main) and `design/mockups/v2-explorer-dark.jpg` (second). For phone and tablet: `design/mockups/phone-light.jpg`, `phone-dark.jpg`, `tablet-light.jpg` and `tablet-dark.jpg` (DESIGN.md §4).
 3. `design/icon/*`: final icon assets. `icon-1024.png` is the master, `icon-16.png` is hand-pixeled (use it as-is, don't downscale), and `tray-16/22/32.png` are the tray templates.
 
+## Mockups (build to match these; the tokens in DESIGN.md win if they differ)
+
+### Desktop app: V2 + file explorer + 220px QR card
+| Light (main) | Dark (second) |
+|---|---|
+| ![Desktop light](mockups/v2-explorer-light.jpg) | ![Desktop dark](mockups/v2-explorer-dark.jpg) |
+
+### Phone (390×844): Browse · Player · Open in…
+| Light (main) | Dark (second) |
+|---|---|
+| ![Phone light](mockups/phone-light.jpg) | ![Phone dark](mockups/phone-dark.jpg) |
+
+### Tablet (1180×820, landscape)
+| Light (main) | Dark (second) |
+|---|---|
+| ![Tablet light](mockups/tablet-light.jpg) | ![Tablet dark](mockups/tablet-dark.jpg) |
+
+### App icon
+| 1024px | 32px | 16px (hand-pixeled) | Tray |
+|---|---|---|---|
+| ![Icon 1024](icon/icon-1024.png) | ![Icon 32](icon/icon-32.png) | ![Icon 16](icon/icon-16.png) | ![Tray 22](icon/tray-22.png) |
+
 ## What to build
 
 ### A. Desktop window UI (`web/desktop/index.html`, `styles.css`, `app.js`)
