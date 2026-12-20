@@ -220,8 +220,13 @@ static void applyTrayMenuLabelsOnMain(void) {
 		[gSiloWebView loadRequest:[NSURLRequest requestWithURL:url]];
 	}
 
-	[gSiloWindow makeKeyAndOrderFront:nil];
-	[NSApp activateIgnoringOtherApps:YES];
+	const char *bgEnv = getenv("SILO_DESKTOP_BACKGROUND");
+	if (bgEnv != NULL && strcmp(bgEnv, "1") == 0) {
+		[gSiloWindow orderBack:nil];
+	} else {
+		[gSiloWindow makeKeyAndOrderFront:nil];
+		[NSApp activateIgnoringOtherApps:YES];
+	}
 }
 
 // Closing the window keeps Silo running quietly in the macOS Menu Bar tray.
@@ -314,7 +319,12 @@ completionHandler:(void (^)(NSArray<NSURL *> *URLs))completionHandler {
 void siloDarwinRunApp(const char *cURL) {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		const char *bgEnv = getenv("SILO_DESKTOP_BACKGROUND");
+		if (bgEnv != NULL && strcmp(bgEnv, "1") == 0) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		} else {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		}
 
 		SiloCocoaDelegate *del = [[SiloCocoaDelegate alloc] init];
 		del.launchURL = [NSString stringWithUTF8String:cURL];

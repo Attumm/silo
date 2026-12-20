@@ -4,7 +4,11 @@ build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o silo ./cmd/silo
 
 build-desktop:
-	go build -trimpath -ldflags="-s -w" -o silo-desktop ./cmd/silo-desktop
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		MACOSX_DEPLOYMENT_TARGET=11.0 CGO_CFLAGS="-mmacosx-version-min=11.0" CGO_LDFLAGS="-mmacosx-version-min=11.0" go build -trimpath -ldflags="-s -w" -o silo-desktop ./cmd/silo-desktop; \
+	else \
+		go build -trimpath -ldflags="-s -w" -o silo-desktop ./cmd/silo-desktop; \
+	fi
 
 quality-gate:
 	./scripts/quality-gate.sh

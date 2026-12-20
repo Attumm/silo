@@ -37,9 +37,10 @@ const (
 	wsVisible          = 0x10000000
 	cwUseDefault       = ^uintptr(0x7fffffff)
 
-	swHide    = 0
-	swShow    = 5
-	swRestore = 9
+	swHide           = 0
+	swShow           = 5
+	swShowNoActivate = 4
+	swRestore        = 9
 
 	nimAdd     = 0x00000000
 	nimModify  = 0x00000001
@@ -911,6 +912,7 @@ func siloWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
+		winHwnd.Store(0)
 		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&winNotifyData)))
 		if winOnExit != nil {
 			fn := winOnExit
@@ -960,11 +962,18 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
+	winStyle := uintptr(wsOverlappedWindow | wsVisible)
+	showCmd := uintptr(swShow)
+	if os.Getenv("SILO_DESKTOP_BACKGROUND") == "1" {
+		winStyle = uintptr(wsOverlappedWindow)
+		showCmd = uintptr(swShowNoActivate)
+	}
+
 	hwnd, _, err := procCreateWindowExW.Call(
 		0,
 		uintptr(unsafe.Pointer(clsName)),
 		uintptr(unsafe.Pointer(utf16Ptr("Silo"))),
-		wsOverlappedWindow|wsVisible,
+		winStyle,
 		cwUseDefault, cwUseDefault, 1260, 820,
 		0, 0, hInst, 0,
 	)
@@ -987,7 +996,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&winNotifyData)))
 	refreshWinTrayTooltip(hwnd)
 
-	procShowWindow.Call(hwnd, swShow)
+	procShowWindow.Call(hwnd, showCmd)
 	procUpdateWindow.Call(hwnd)
 
 	go func() {
@@ -996,7 +1005,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	}()
 
 	if err := initWebView2InWindow(hwnd, launchURL); err != nil {
-		if os.Getenv("SILO_DESKTOP_NO_MODAL_ERR") != "1" {
+		if os.Getenv("SILO_DESKTOP_NO_MODAL_ERR") != "1" && os.Getenv("SILO_DESKTOP_BACKGROUND") != "1" && os.Getenv("CI") == "" {
 			msg := "Microsoft Edge WebView2 Runtime is required to display the Silo desktop window.\n\nInstall WebView2 Runtime from:\nhttps://go.microsoft.com/fwlink/p/?LinkId=2124703"
 			procMessageBoxW.Call(hwnd, uintptr(unsafe.Pointer(utf16Ptr(msg))), uintptr(unsafe.Pointer(utf16Ptr("Silo — WebView2 Required"))), 0x00000030)
 		}

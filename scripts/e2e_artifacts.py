@@ -387,8 +387,43 @@ def verify_cli_archives(cli_dir: pathlib.Path, version: str) -> None:
 # A8..A15: Native Desktop Packages (.dmg, .exe, .deb, .AppImage)
 # ---------------------------------------------------------------------------
 
-def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, label: str) -> None:
-    """Installs Silo.app and launches it through real macOS LaunchServices (`/usr/bin/open -n`), catching error -10825 / bundle issues."""
+def _use_live_native_window() -> bool:
+    """Enable real native OS GUI window & embedded WebView execution by default in CI or when SILO_DESKTOP_LIVE_WINDOW=1."""
+    if os.environ.get("SILO_DESKTOP_HEADLESS") == "1":
+        return False
+    return os.environ.get("SILO_DESKTOP_LIVE_WINDOW") == "1" or bool(os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"))
+
+
+def _wait_for_embedded_webview_activity(control_url: str, hdr: dict[str, str], label: str, expected_engine: str, timeout_sec: float = 20.0) -> dict:
+    """Polls /api/desktop/status until the real embedded OS WebView (WKWebView / WebView2 / WebKit2GTK) loads index.html + app.js and calls /api/desktop/status."""
+    deadline = time.monotonic() + timeout_sec
+    last_obj: dict = {}
+    while time.monotonic() < deadline:
+        st_s, raw_s = http_get(f"{control_url}/api/desktop/status", headers=hdr)
+        if st_s == 200:
+            last_obj = json.loads(raw_s.decode("utf-8"))
+            assert last_obj.get("uiMode") == "native-webview", (
+                f"[{label}] Expected uiMode=='native-webview' (not headless!), got {last_obj.get('uiMode')!r}"
+            )
+            if last_obj.get("webViewSessionActive") is True and int(last_obj.get("uiClientRequests", 0)) >= 2:
+                ua = str(last_obj.get("lastUiUserAgent", ""))
+                assert expected_engine.lower() in ua.lower(), (
+                    f"[{label}] Embedded WebView User-Agent {ua!r} did not match expected engine {expected_engine!r}"
+                )
+                return last_obj
+        time.sleep(0.2)
+    raise AssertionError(
+        f"[{label}] Real native embedded WebView ({expected_engine}) never loaded UI or executed JS within {timeout_sec}s! "
+        f"Last /api/desktop/status: uiMode={last_obj.get('uiMode')!r}, "
+        f"webViewSessionActive={last_obj.get('webViewSessionActive')!r}, "
+        f"uiClientRequests={last_obj.get('uiClientRequests')!r}, "
+        f"lastUiUserAgent={last_obj.get('lastUiUserAgent')!r}"
+    )
+
+
+def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, label: str, arch_flag: str | None = None) -> None:
+    """Installs Silo.app and launches it through real macOS LaunchServices (`/usr/bin/open -n`), proving real WKWebView execution when live window mode is active."""
+    live_gui = _use_live_native_window()
     with tempfile.TemporaryDirectory(prefix="silo-ls-open-") as tmp:
         root = pathlib.Path(tmp)
         cfg_dir = root / "cfg"
@@ -402,11 +437,15 @@ def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, l
             json.dumps({"baseDir": str(data_dir), "port": port, "autoStart": True}),
             encoding="utf-8",
         )
-        open_cmd = [
-            "/usr/bin/open", "-n", "-g", "-j",
+        open_cmd = ["/usr/bin/open", "-n", "-g", "-j"]
+        if arch_flag:
+            open_cmd.extend(["--arch", arch_flag])
+        open_cmd.extend([
             "--env", f"SILO_DESKTOP_CONFIG_DIR={cfg_dir}",
-        ]
-        if os.environ.get("SILO_DESKTOP_LIVE_WINDOW") != "1":
+            "--env", "SILO_DESKTOP_BACKGROUND=1",
+            "--env", "SILO_DESKTOP_NO_MODAL_ERR=1",
+        ])
+        if not live_gui:
             open_cmd.extend(["--env", "SILO_DESKTOP_HEADLESS=1"])
         open_cmd.append(str(app_bundle))
 
@@ -439,6 +478,8 @@ def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, l
             assert st_s == 200
             st_obj = json.loads(raw_s.decode("utf-8"))
             assert st_obj["version"] == version and st_obj["running"] is True
+            if live_gui:
+                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine="AppleWebKit")
             assert b"installed_ok.txt" in http_get(f"http://127.0.0.1:{port}/list/")[1]
 
             assert http_get(f"{rec['controlUrl']}/api/desktop/quit", headers=hdr, method="POST")[0] == 200
@@ -451,7 +492,8 @@ def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, l
                     break
                 time.sleep(0.1)
             assert launched_pid is None, f"[{label}] Silo.app PID did not exit cleanly after /api/desktop/quit"
-            print(f"  [OK] [{label}] macOS LaunchServices `open -n Silo.app` install & live boot verified")
+            mode_note = f"real Cocoa + WKWebView ({st_obj.get('uiClientRequests')} UI reqs, UA={st_obj.get('lastUiUserAgent', '')[:42]}...)" if live_gui else "headless"
+            print(f"  [OK] [{label}] macOS LaunchServices `open -n Silo.app` install & live boot verified ({mode_note})")
         finally:
             if launched_pid:
                 try:
@@ -460,8 +502,10 @@ def run_macos_launchservices_open_test(app_bundle: pathlib.Path, version: str, l
                     pass
 
 
-def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: str) -> None:
-    """Boots a native Desktop binary (macOS Silo.app or Windows .exe) in-process and tests folder hot-swap, toggles, QR SVG & quit."""
+def run_desktop_gui_or_headless_smoke(bin_path: pathlib.Path, version: str, label: str, cmd_prefix: list[str] | None = None) -> None:
+    """Boots a native Desktop binary (macOS Silo.app or Windows .exe) in-process, proves real embedded WebView execution in CI/live mode, and tests folder hot-swap, toggles, QR SVG & quit."""
+    live_gui = _use_live_native_window()
+    expected_engine = "Edg/" if platform.system() == "Windows" else "AppleWebKit"
     with tempfile.TemporaryDirectory(prefix="silo-desk-smoke-") as tmp:
         root = pathlib.Path(tmp)
         cfg_dir = root / "cfg"
@@ -480,12 +524,16 @@ def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: 
         )
         env = os.environ.copy()
         env["SILO_DESKTOP_CONFIG_DIR"] = str(cfg_dir)
-        # Keep local macOS/Windows Session-0 runs focus-safe while testing the exact signed GUI binary & control plane
-        if os.environ.get("SILO_DESKTOP_LIVE_WINDOW") != "1":
+        env["SILO_DESKTOP_BACKGROUND"] = "1"
+        env["SILO_DESKTOP_NO_MODAL_ERR"] = "1"
+        if live_gui:
+            env.pop("SILO_DESKTOP_HEADLESS", None)
+        else:
             env["SILO_DESKTOP_HEADLESS"] = "1"
 
+        cmd = [*(cmd_prefix or []), str(bin_path)]
         proc = subprocess.Popen(
-            [str(bin_path)],
+            cmd,
             env=env,
             cwd=tempfile.gettempdir(),
             stdout=subprocess.PIPE,
@@ -513,7 +561,7 @@ def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: 
             token = rec["launchUrl"].split("token=", 1)[1]
             hdr = {"X-Silo-Desktop-Token": token, "Content-Type": "application/json"}
 
-            # 1. Verify status, version, single PID & embedded control UI assets
+            # 1. Verify status, version, single PID & embedded control UI assets (do NOT pass session cookie here so uiClientRequests strictly measures real embedded WebView traffic!)
             st_ui, ui_html = http_get(rec["launchUrl"])
             assert st_ui == 200 and b"capWebDAV" in ui_html, f"[{label}] Desktop wrapper HTML missing controls"
 
@@ -522,6 +570,8 @@ def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: 
             st_obj = json.loads(raw_s.decode("utf-8"))
             assert st_obj["version"] == version, f"[{label}] Expected version '{version}', got '{st_obj['version']}'"
             assert st_obj["inProcess"] is True and st_obj["running"] is True and st_obj["pid"] == proc.pid
+            if live_gui:
+                st_obj = _wait_for_embedded_webview_activity(rec["controlUrl"], hdr, label, expected_engine=expected_engine)
 
             # 2. Hot-swap folder DirA -> DirB & enable WebDAV in the exact same PID
             assert b"only_a.txt" in http_get(f"http://127.0.0.1:{port}/list/")[1]
@@ -556,7 +606,8 @@ def run_headless_desktop_api_smoke(bin_path: pathlib.Path, version: str, label: 
             # 4. Clean quit
             assert http_get(f"{rec['controlUrl']}/api/desktop/quit", headers=hdr, method="POST")[0] == 200
             assert proc.wait(timeout=10) == 0
-            print(f"  [OK] [{label}] Live boot, version='{version}', DirA->DirB hot-swap in PID {proc.pid}, WebDAV toggle, QR SVG & quit passed")
+            mode_note = f"uiMode=native-webview, {st_obj.get('uiClientRequests')} WebView UI reqs" if live_gui else "uiMode=headless"
+            print(f"  [OK] [{label}] Live boot ({mode_note}), version='{version}', DirA->DirB hot-swap in PID {proc.pid}, WebDAV toggle, QR SVG & quit passed")
         finally:
             if proc.poll() is None:
                 if platform.system() == "Windows":
@@ -582,11 +633,16 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
 
     if platform.system() == "Windows":
         win_arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
-        run_headless_desktop_api_smoke(desk_dir / f"Silo-{version}-Windows-{win_arch}.exe", version, f"Windows-{win_arch}.exe")
+        run_desktop_gui_or_headless_smoke(desk_dir / f"Silo-{version}-Windows-{win_arch}.exe", version, f"Windows-{win_arch}.exe")
 
     # 2. macOS .dmg (A8 & A9 — built on Darwin)
     if platform.system() == "Darwin":
         host_arch = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
+        has_rosetta = (
+            host_arch == "arm64"
+            and shutil.which("arch") is not None
+            and subprocess.run(["arch", "-x86_64", "/usr/bin/true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+        )
         for arch in ("arm64", "amd64"):
             dmg_path = desk_dir / f"Silo-{version}-macOS-{arch}.dmg"
             assert dmg_path.is_file(), f"Missing macOS .dmg: {dmg_path}"
@@ -603,7 +659,7 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
                 app_dir = mnt_dir / "Silo.app"
                 assert app_dir.is_dir() and (mnt_dir / "Applications").is_symlink(), f"Malformed .dmg layout in {dmg_path.name}"
                 plist = plistlib.loads((app_dir / "Contents" / "Info.plist").read_bytes())
-                want_short_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.0"
+                want_short_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.1"
                 assert plist.get("CFBundleVersion") == version and plist.get("CFBundleShortVersionString") == want_short_ver, (
                     f"Info.plist version mismatch: {plist}"
                 )
@@ -619,14 +675,22 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
                     f"codesign strict, WebKit+Cocoa, Info.plist=={version})"
                 )
 
-                if arch == host_arch:
+                can_exec_arch = (arch == host_arch) or (arch == "amd64" and has_rosetta)
+                if can_exec_arch:
+                    arch_flag = "x86_64" if (arch == "amd64" and host_arch == "arm64") else None
+                    cmd_prefix = ["arch", "-x86_64"] if arch_flag else None
                     with tempfile.TemporaryDirectory(prefix="silo-app-copy-") as app_tmp:
                         install_apps = pathlib.Path(app_tmp) / "Applications"
                         install_apps.mkdir(parents=True, exist_ok=True)
                         copied_app = install_apps / "Silo.app"
                         shutil.copytree(app_dir, copied_app, symlinks=True)
-                        run_macos_launchservices_open_test(copied_app, version, dmg_path.name)
-                        run_headless_desktop_api_smoke(copied_app / "Contents" / "MacOS" / "Silo", version, dmg_path.name)
+                        run_macos_launchservices_open_test(copied_app, version, dmg_path.name, arch_flag=arch_flag)
+                        run_desktop_gui_or_headless_smoke(
+                            copied_app / "Contents" / "MacOS" / "Silo",
+                            version,
+                            dmg_path.name,
+                            cmd_prefix=cmd_prefix,
+                        )
             finally:
                 subprocess.run(["hdiutil", "detach", "-force", str(mnt_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 shutil.rmtree(mnt_dir, ignore_errors=True)
