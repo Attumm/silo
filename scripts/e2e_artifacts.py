@@ -516,7 +516,8 @@ def run_desktop_gui_or_headless_smoke(bin_path: pathlib.Path, version: str, labe
     """Boots a native Desktop binary (macOS Silo.app or Windows .exe) in-process, proves real embedded WebView execution in CI/live mode, and tests folder hot-swap, toggles, QR SVG & quit."""
     live_gui = _use_live_native_window()
     expected_engine = "Edg/" if platform.system() == "Windows" else "AppleWebKit"
-    with tempfile.TemporaryDirectory(prefix="silo-desk-smoke-") as tmp:
+    tmp = tempfile.mkdtemp(prefix="silo-desk-smoke-")
+    try:
         root = pathlib.Path(tmp)
         cfg_dir = root / "cfg"
         dir_a = root / "DirA"
@@ -629,6 +630,15 @@ def run_desktop_gui_or_headless_smoke(bin_path: pathlib.Path, version: str, labe
                 proc.wait(timeout=5)
             if proc.stdout:
                 proc.stdout.close()
+    finally:
+        for _ in range(10):
+            try:
+                shutil.rmtree(tmp)
+                break
+            except PermissionError:
+                time.sleep(0.3)
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: bool) -> None:
