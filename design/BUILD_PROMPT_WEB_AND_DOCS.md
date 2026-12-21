@@ -118,7 +118,8 @@ Rebuild the Hugo layouts, styles, scripts, and Downloads page (`docs/layouts/`, 
   - If an existing test fails, treat it as a regression in your implementation and fix your implementation.
   - Only if a test genuinely conflicts with the locked spec, STOP and report which test and why.
 - **Zero-syscall `Snapshot` cache rule:** `/modern/` and `/` must only call Silo's existing Snapshot-backed HTTP endpoints (`/api/files`, `/list/`, `/detail/`, `/content/`, `/remux/`, `/vtt/`, etc.). Do **not** add any Go handler that touches the filesystem per request.
-- Keep macOS `minos 11.0` untouched. Do **not** bump `VERSION`, tag, or cut a release.
+- Keep macOS `minos 11.0` untouched.
+- Version bump, README updates and the release are part of this job. They are described in "Finishing" below, and nothing else may be released.
 
 ## Quality gates you must ADD (new tests only)
 1. **Browser Web UI & Docs Website Contract Test (`scripts/granary_amber_web_docs_contract.py`, Python stdlib):**
@@ -145,10 +146,62 @@ go vet ./... && go test ./... -race
 ```
 Clean up any untracked `testdata` / `__pycache__` directories created by hooks before committing.
 
-## Landing
-1. Push `feat/granary-amber-webui-and-website` and open a PR to `main` titled `"Granary Amber Phase 2: /modern/ browser UI, README screenshot & docs/downloads website"`. Include light & dark screenshots, token checklist, new contract test output, and confirmation that zero existing tests were modified.
-2. Wait for **all** GitHub Actions CI checks to pass on macOS, Linux, and Windows (including Docker Playwright UI E2E `docker-test/ui_e2e.py` and macOS-15 install gate). Use the `schedule` tool to wait, never `sleep`. Fix any CI failure in the implementation.
-3. **Do not merge until both independent verifiers below say PASS.** Once both PASS and all CI checks are green, squash-merge to `main`. **Do not tag or release.**
+## Finishing: version, README, PR, release
+
+### 1. Version bump to **1.1.0** (new look = minor release; current version is 1.0.1)
+Change every place that holds the version, and nothing else:
+- `VERSION`
+- `internal/config/VERSION`
+- `docs/hugo.toml` (`version = "1.1.0"`)
+- `docs/content/getting-started/installation.md` (`SILO_VERSION=v1.1.0`)
+- `scripts/install.sh` (usage comment)
+- the `1.0.1` fallbacks in `scripts/package_desktop.py` (2 places) and `scripts/e2e_artifacts.py` (1 place)
+- any version text in `web/desktop/*` or the website mockup-derived pages
+Then run `grep -rIn "1\.0\.1" --exclude-dir=.git --exclude-dir=build --exclude-dir=dist . | grep -v '^./design/'`. It must return **nothing** that is still meant to be the current version.
+
+### 2. README and docs text
+- `README.md`:
+  - New `<picture>` hero screenshot (light default, dark source). Check that both image files exist and render.
+  - Make the badges, download links and `v1.1.0` links point to the new version.
+  - Update the feature text if the new UI changes it (browser Web UI, desktop app with file explorer, phone and tablet UI, new icon). Keep it short and plain. No marketing filler and no random bullet lists.
+  - Check that every link works.
+- Docs pages: update `docs/content/_index.md`, `getting-started/quickstart.md` and `getting-started/installation.md` wherever they mention the old UI, old screenshots or old version. The `/modern/` paths stay valid.
+- Add a short "What's new in v1.1.0" section to the GitHub Release notes (see step 6), covering the new look, the file explorer, the phone and tablet UI, the website, and the new icon.
+
+### 3. Branch and commits
+- Work on `feat/granary-amber-webui-and-website`.
+- Use clear commits: UI, screenshots, website, tests, then `chore: bump version to 1.1.0` and `docs: README and docs for v1.1.0`.
+
+### 4. Open the PR
+- Open a PR to `main` titled "Granary Amber Phase 2 (v1.1.0): /modern/ browser UI, README screenshot, docs and downloads website".
+- The description must include:
+  - light and dark screenshots
+  - the token checklist
+  - the new contract test output
+  - the version bump list
+  - "No existing tests were modified"
+- Wait for **all** CI checks to be green on macOS, Linux and Windows. That includes the Docker UI E2E and the `artifact-gate-macos-15-install` job. Use the `schedule` tool to wait, never `sleep`. Fix failures in the code, never in the tests.
+
+### 5. Verify, then merge
+- Run both independent verifiers (below). **Do not merge until both say PASS and CI is green.**
+- Then squash-merge to `main`. Update your local `main`.
+
+### 6. Tag and release **v1.1.0** (only after the merge)
+- Create the annotated tag `v1.1.0` on the merge commit and push it.
+- Watch the **tag workflow** (`release.yml`) until it ends. These jobs must pass:
+  - `test-install-macos`, `test-install-linux` and `test-install-windows`
+  - Publish GitHub Release
+  - Package Stores
+  - Docs deploy to Pages
+  - Containers
+- Do not tag if any check on `main` is red.
+- Check the result:
+  - `/releases/latest` is `v1.1.0`, it is not a pre-release, and the release has all its assets.
+  - The macOS `.dmg` downloads and is still `minos 11.0`.
+  - https://attumm.github.io/silo/ shows the new site and the Download button points to `v1.1.0`.
+  - The README on GitHub shows the new screenshot.
+- Put the "What's new in v1.1.0" text into the release notes (`gh release edit v1.1.0 --notes-file ...`).
+- If the release workflow fails, fix the cause in a new PR and release `v1.1.1`. Never move or delete a published tag.
 
 ## Independent verification (spawn two separate subagents, neither of them the builder)
 
@@ -175,3 +228,10 @@ Verdict: `PASS` or `FAIL` with screenshot evidence.
 - CI status
 - both verifier verdicts
 - paths to the new README screenshot and phase-2 screenshots
+
+## Final report (at most 5 short lines)
+- PR link and merge commit
+- CI status
+- both verifier verdicts
+- v1.1.0 release link, and whether the release workflow and Pages deploy are green
+- paths to the new README and phase-2 screenshots
