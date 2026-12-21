@@ -800,6 +800,47 @@
     renderAll();
   });
 
+  // Desktop (>=1200px) Grid / Table switch & Connect links
+  (function initDesktopControls() {
+    var gridBtn = $("desktopGridBtn");
+    var tblBtn = $("desktopTableBtn");
+    var appEl = $("webApp");
+    function setDesktopView(mode) {
+      if (!appEl || !gridBtn || !tblBtn) return;
+      var isGrid = mode === "grid";
+      appEl.classList.toggle("desktop-grid-mode", isGrid);
+      gridBtn.classList.toggle("is-active", isGrid);
+      tblBtn.classList.toggle("is-active", !isGrid);
+      try { localStorage.setItem("silo-web-dview", mode); } catch (e) {}
+    }
+    try {
+      var savedView = localStorage.getItem("silo-web-dview");
+      if (savedView === "grid" || savedView === "table") setDesktopView(savedView);
+    } catch (e) {}
+    if (gridBtn) gridBtn.addEventListener("click", function () { setDesktopView("grid"); });
+    if (tblBtn) tblBtn.addEventListener("click", function () { setDesktopView("table"); });
+
+    var connList = $("desktopConnectList");
+    if (connList) {
+      connList.addEventListener("click", function (ev) {
+        var btn = ev.target.closest("[data-connect-proto]");
+        if (!btn) return;
+        var proto = btn.getAttribute("data-connect-proto");
+        var origin = window.location.origin;
+        var dirQuery = state.currentDirs.map(function (d) { return "dirs=" + encodeURIComponent(d); }).join("&");
+        var qSuffix = dirQuery ? ("?" + dirQuery) : "";
+        var davPath = "/webdav/" + (state.currentDirs.length ? state.currentDirs.map(encodeURIComponent).join("/") + "/" : "");
+        if (proto === "vlc") window.open("/list/xspf/" + qSuffix, "_blank", "noopener");
+        else if (proto === "rss") window.open("/list/rss/" + qSuffix, "_blank", "noopener");
+        else if (proto === "opds") window.open("/list/opds/" + qSuffix, "_blank", "noopener");
+        else if (proto === "subsonic") copyToClipboard(origin + "/rest");
+        else if (proto === "webdav") copyToClipboard(origin + davPath);
+        else if (proto === "s3") copyToClipboard(origin + "/s3/silo");
+        else if (proto === "dlna") copyToClipboard(origin + "/dlna/device.xml");
+      });
+    }
+  })();
+
   $("themeSwitchBtn").addEventListener("click", function () {
     var next = isDarkActive() ? "light" : "dark";
     document.documentElement.setAttribute("data-theme", next);

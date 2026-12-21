@@ -1,59 +1,80 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Silo Modern — Storage, Media &amp; Protocol Workspace</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%234f46e5'/><path d='M9 12.5L16 8.5L23 12.5V19.5L16 23.5L9 19.5V12.5Z' stroke='white' stroke-width='2' fill='none'/><path d='M9 12.5L16 16.5L23 12.5M16 16.5V23.5' stroke='white' stroke-width='2' fill='none'/></svg>" />
+  <title>Silo — Media &amp; Protocol Workspace</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='%231A1815' stroke='%233A352E' stroke-width='1'/%3E%3Cg stroke='%232DD4BF' stroke-width='1.6' stroke-linecap='round'%3E%3Cline x1='8' y1='10' x2='12.5' y2='15'/%3E%3Cline x1='16' y1='7.5' x2='16' y2='15.5'/%3E%3Cline x1='24' y1='10' x2='19.5' y2='15.5'/%3E%3C/g%3E%3Ccircle cx='8' cy='10' r='2.3' fill='%232DD4BF'/%3E%3Ccircle cx='16' cy='7.5' r='2.3' fill='%232DD4BF'/%3E%3Ccircle cx='24' cy='10' r='2.3' fill='%232DD4BF'/%3E%3Cpath d='M8 15.2c0-.9.7-1.6 1.6-1.6h3.3l1.2 1.4h8.3c.9 0 1.6.7 1.6 1.6v7.8c0 .9-.7 1.6-1.6 1.6H9.6c-.9 0-1.6-.7-1.6-1.6v-9.2Z' fill='%23F59E0B'/%3E%3Crect x='8' y='16.6' width='16' height='9.4' rx='1.6' fill='%23FBBF24'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      try {
+        var params = new URLSearchParams(window.location.search);
+        var urlTheme = params.get("theme");
+        if (urlTheme === "light" || urlTheme === "dark") {
+          document.documentElement.setAttribute("data-theme", urlTheme);
+          return;
+        }
+        var saved = localStorage.getItem("silo_modern_theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-shell" id="appShell">
     <!-- Mobile Sidebar Backdrop -->
     <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
-    <!-- Left Sidebar -->
+    <!-- Left Sidebar (260px fixed, #F5F0E8 light / #141210 dark) -->
     <aside id="sidebar" class="sidebar" aria-label="Sidebar navigation">
       <div class="sidebar-header">
         <a href="./" class="brand" id="brandHome">
           <span class="brand-logo" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-              <path d="M2 17l10 5 10-5"/>
-              <path d="M2 12l10 5 10-5"/>
+            <svg viewBox="0 0 32 32" width="32" height="32">
+              <rect x="1" y="1" width="30" height="30" rx="7" fill="#1A1815" stroke="#3A352E" stroke-width="1"/>
+              <g stroke="#2DD4BF" stroke-width="1.6" stroke-linecap="round">
+                <line x1="8" y1="10" x2="12.5" y2="15"/>
+                <line x1="16" y1="7.5" x2="16" y2="15.5"/>
+                <line x1="24" y1="10" x2="19.5" y2="15.5"/>
+              </g>
+              <circle cx="8" cy="10" r="2.3" fill="#2DD4BF"/>
+              <circle cx="16" cy="7.5" r="2.3" fill="#2DD4BF"/>
+              <circle cx="24" cy="10" r="2.3" fill="#2DD4BF"/>
+              <path d="M8 15.2c0-.9.7-1.6 1.6-1.6h3.3l1.2 1.4h8.3c.9 0 1.6.7 1.6 1.6v7.8c0 .9-.7 1.6-1.6 1.6H9.6c-.9 0-1.6-.7-1.6-1.6v-9.2Z" fill="#F59E0B"/>
+              <rect x="8" y="16.6" width="16" height="9.4" rx="1.6" fill="#FBBF24"/>
             </svg>
           </span>
-          <span class="brand-text">
-            <span class="brand-name">Silo <span class="brand-edition">Modern</span></span>
-            <span class="brand-tag">Media &amp; Protocol Hub</span>
-          </span>
+          <span class="brand-name">Silo</span>
         </a>
-        <button id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close navigation">
+        <button id="closeSidebarBtn" class="icon-btn mobile-only" type="button" aria-label="Close navigation">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
           </svg>
         </button>
       </div>
 
+      <!-- Primary CTA: Upload / Inbox (40px, primary fill — ONLY solid amber fill on screen; hidden when readonly && !inbox) -->
       <div class="sidebar-cta" id="uploadCtaWrap">
-        <button id="openUploadBtn" class="btn btn-primary btn-block">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
+        <button id="openUploadBtn" type="button" class="btn-upload-primary">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="10" y1="4.5" x2="10" y2="15.5"/>
+            <line x1="4.5" y1="10" x2="15.5" y2="10"/>
           </svg>
           <span id="openUploadBtnLabel">Upload / Inbox</span>
         </button>
       </div>
 
       <nav class="sidebar-nav" aria-label="Workspace navigation">
-        <!-- Media Type Filters -->
+        <!-- Media Library Type Filters -->
         <div class="nav-section-title">Media Library</div>
         <ul class="nav-list" id="typeNav">
           <li>
             <button class="nav-item active" data-type="all" type="button">
-              <span class="nav-icon">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="nav-icon icon-folder">
+                <svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>
               </span>
               <span class="nav-label">All Items</span>
               <span class="nav-count" data-count="all">0</span>
@@ -91,80 +112,134 @@
               <span class="nav-icon icon-document">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
               </span>
-              <span class="nav-label">Documents &amp; Books</span>
+              <span class="nav-label">Documents</span>
               <span class="nav-count" data-count="document">0</span>
             </button>
           </li>
         </ul>
 
-        <!-- Collapsible Nested Directory Tree (GET /list/group/) -->
+        <!-- Collapsible Nested Folders Tree (GET /list/group/) -->
         <div class="nav-section-header">
-          <span class="nav-section-title">Directory Tree</span>
+          <span class="nav-section-title">Folders</span>
           <button id="treeToggleAllBtn" class="section-mini-btn" type="button" title="Expand or collapse all folders">Expand</button>
         </div>
         <div id="folderTree" class="folder-tree" role="tree" aria-label="Folder hierarchy">
-          <div class="folder-empty">Loading directory tree…</div>
+          <div class="folder-empty">Loading folders…</div>
         </div>
 
-        <!-- Quick-Action Protocol Pills -->
+        <!-- Connect Feeds & Mounts (Teal outline icons + text labels) -->
         <div class="nav-section-header">
-          <span class="nav-section-title">Feeds &amp; Mounts</span>
+          <span class="nav-section-title">Connect</span>
         </div>
-        <div id="sidebarProtocolPills" class="protocol-pill-grid" aria-label="Protocol endpoints">
-          <button type="button" class="proto-pill proto-vlc" data-open-proto="xspf" title="VLC Native XSPF Tree Playlist">
-            <span class="proto-dot"></span>VLC .xspf
-          </button>
-          <button type="button" class="proto-pill" data-open-proto="dlna" title="DLNA / UPnP Smart TV MediaServer">DLNA TV</button>
-          <button type="button" class="proto-pill" data-open-proto="subsonic" title="OpenSubsonic Music Server API">Subsonic</button>
-          <button type="button" class="proto-pill" data-open-proto="m3u" title="M3U8 Stream Playlist">M3U8</button>
-          <button type="button" class="proto-pill" data-open-proto="rss" title="Podcast &amp; Media RSS 2.0">RSS 2.0</button>
-          <button type="button" class="proto-pill" data-open-proto="opds" title="OPDS 1.2 Book &amp; Comic Catalog">OPDS</button>
-          <button type="button" class="proto-pill" data-open-proto="webdav" title="WebDAV Network Drive">WebDAV</button>
-          <button type="button" class="proto-pill" data-open-proto="s3" title="S3-Compatible Object Endpoint">S3 API</button>
-          <button type="button" class="proto-pill" data-open-proto="autoindex" title="Semantic HTML Autoindex">Autoindex</button>
-        </div>
+        <ul id="sidebarProtocolPills" class="connect-list" aria-label="Protocol endpoints">
+          <li>
+            <button type="button" class="connect-item" data-open-proto="xspf" title="VLC Native XSPF Tree Playlist (.xspf)">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8 3.5h4l2.8 11H5.2L8 3.5Z"/><path d="M6.4 10h7.2"/><path d="M3.5 16.5h13"/>
+                </svg>
+              </span>
+              <span class="connect-label">VLC playlist</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="rss" title="Podcast &amp; Media RSS 2.0">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round">
+                  <circle cx="5" cy="15" r="1.25" fill="currentColor" stroke="none"/><path d="M4 9.5a6.5 6.5 0 0 1 6.5 6.5M4 4.5A11.5 11.5 0 0 1 15.5 16"/>
+                </svg>
+              </span>
+              <span class="connect-label">Podcast RSS</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="opds" title="OPDS 1.2 Book &amp; Comic Catalog">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
+                  <path d="M3 4.5h5a2 2 0 0 1 2 2v9.5a1.5 1.5 0 0 0-1.5-1.5H3v-10Zm14 0h-5a2 2 0 0 0-2 2v9.5a1.5 1.5 0 0 1 1.5-1.5H17v-10Z"/>
+                </svg>
+              </span>
+              <span class="connect-label">E-books OPDS</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="subsonic" title="OpenSubsonic Music Server API">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 12v-1a6 6 0 0 1 12 0v1"/><rect x="3" y="11.5" width="3" height="4.5" rx="1"/><rect x="14" y="11.5" width="3" height="4.5" rx="1"/>
+                </svg>
+              </span>
+              <span class="connect-label">Music Subsonic</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="webdav" title="WebDAV Network Drive">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round">
+                  <rect x="2.5" y="6.5" width="15" height="9" rx="1.6"/><path d="M4 6.5l2-2.5h8l2 2.5"/><circle cx="14.5" cy="11" r="1" fill="currentColor" stroke="none"/>
+                </svg>
+              </span>
+              <span class="connect-label">WebDAV</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="s3" title="S3-Compatible Object Gateway">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65">
+                  <ellipse cx="10" cy="5.2" rx="6" ry="2.2"/><path d="M4 5.2v9.6c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5.2"/><path d="M4 10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2"/>
+                </svg>
+              </span>
+              <span class="connect-label">S3 Gateway</span>
+            </button>
+          </li>
+          <li>
+            <button type="button" class="connect-item" data-open-proto="dlna" title="DLNA / UPnP Smart TV MediaServer">
+              <span class="connect-icon" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2.5" y="4" width="15" height="10" rx="1.75"/><path d="M6.5 16.5h7"/>
+                </svg>
+              </span>
+              <span class="connect-label">Smart TV DLNA</span>
+            </button>
+          </li>
+        </ul>
       </nav>
 
-      <!-- System & Cache Telemetry Card -->
+      <!-- Sidebar Footer: Teal Connected dot + Backend & Read-only badge -->
       <div class="sidebar-footer">
-        <div class="storage-card">
-          <div class="storage-card-header">
-            <span class="storage-title">System Telemetry</span>
-            <span id="healthBadge" class="status-pill status-ok">Online</span>
+        <div class="footer-status-row">
+          <span class="footer-conn" id="footerConnWrap">
+            <span id="syncPulseDot" class="conn-dot"></span>
+            <span id="healthBadge">Connected</span>
+          </span>
+          <div class="footer-right-meta">
+            <span id="accessModeBadge" class="readonly-chip" hidden>Read-only</span>
+            <span id="backendBadge" class="backend-label" title="Active storage engine">Local FS</span>
+            <button id="apiKeyBtn" type="button" class="footer-gear-btn" title="Configure X-API-Key &amp; view cache telemetry" aria-label="API Key and server settings">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/>
+              </svg>
+              <span id="apiKeyDot" class="chip-dot chip-dot-ok" hidden></span>
+            </button>
           </div>
-
-          <div class="telemetry-badges">
-            <span id="backendBadge" class="sys-badge sys-badge-backend" title="Active storage engine">Local FS</span>
-            <span id="accessModeBadge" class="sys-badge sys-badge-mode" title="Write access policy">Read/Write</span>
-            <span id="dlnaBadge" class="sys-badge sys-badge-mode" title="DLNA / UPnP Smart TV LAN discovery active">DLNA TV</span>
-            <span id="inboxBadge" class="sys-badge sys-badge-inbox" hidden title="Write-only /inbox/ dropbox active">Inbox Active</span>
-            <span id="remuxBadge" class="sys-badge sys-badge-muted" title="FFmpeg live container remuxing status">FFmpeg Off</span>
-          </div>
-
-          <div class="storage-metrics">
-            <div class="storage-metric">
-              <span class="metric-label">Indexed Cache</span>
-              <strong id="healthItems" class="metric-value">—</strong>
-            </div>
-            <div class="storage-metric">
-              <span class="metric-label">Page Footprint</span>
-              <strong id="viewSize" class="metric-value">—</strong>
-            </div>
-          </div>
-
-          <div class="storage-meta" title="Cache is read-only to HTTP requests and passively polled via GET /cycle/ every 10s">
-            <span class="sync-indicator">
-              <span id="syncPulseDot" class="sync-dot"></span>
-              <span>Passive Sync</span>
-            </span>
-            <span id="healthCycle" class="cycle-text">Cycle —</span>
-          </div>
+        </div>
+        <!-- Hidden telemetry elements retained for status updates -->
+        <div hidden>
+          <span id="inboxBadge"></span>
+          <span id="dlnaBadge"></span>
+          <span id="remuxBadge"></span>
+          <span id="healthItems">—</span>
+          <span id="viewSize">—</span>
+          <span id="healthCycle">Cycle —</span>
+          <span id="topBackendText">Local FS</span>
+          <span id="topCycleText">Cycle —</span>
         </div>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
+    <!-- Main Workspace Column -->
     <div class="workspace-wrap">
+      <!-- Top Bar (64px): Breadcrumb, Search (⌘K or /), Grid/Table switch, Sort dropdown, Theme toggle -->
       <header class="topbar">
         <div class="topbar-left">
           <button id="mobileMenuBtn" class="icon-btn mobile-only" type="button" aria-label="Open navigation">
@@ -173,77 +248,68 @@
             </svg>
           </button>
 
-          <!-- Query Engine Bar: Filter / Prefix Typeahead + Exclude -->
+          <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
+          <span id="resultSummary" class="result-summary"></span>
+        </div>
+
+        <div class="topbar-right">
+          <!-- Search & Filter Box -->
           <div class="query-engine">
             <div class="search-box">
-              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
               </svg>
-              <input id="searchInput" type="search" placeholder="Filter files by substring…" autocomplete="off" aria-label="Filter files" />
+              <input id="searchInput" type="search" placeholder="Search files" autocomplete="off" aria-label="Search files" />
               <button
                 id="typeaheadToggleBtn"
                 type="button"
                 class="query-chip-btn"
                 aria-pressed="false"
-                title="Toggle Prefix / Typeahead mode (sends typeahead= instead of substring filter=)"
-              >
-                Prefix
-              </button>
-              <kbd class="search-kbd" aria-hidden="true">/</kbd>
+                title="Toggle Prefix / Typeahead mode (typeahead=)"
+                hidden
+              >Prefix</button>
+              <kbd class="search-kbd" aria-hidden="true">⌘K</kbd>
             </div>
 
             <div class="exclude-wrap">
               <button
                 id="excludeToggleBtn"
                 type="button"
-                class="btn btn-secondary btn-compact"
+                class="icon-btn"
                 aria-expanded="false"
                 aria-controls="excludePopover"
-                title="Exclude matching filenames (exclude=)"
+                title="Filter &amp; exclude terms"
+                aria-label="Filter options"
               >
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
                 </svg>
-                <span>Exclude</span>
                 <span id="excludeActiveDot" class="chip-dot" hidden></span>
               </button>
 
               <div id="excludePopover" class="popover-card" hidden>
-                <label for="excludeInput" class="popover-label">Exclude filenames containing (`exclude=`)</label>
+                <label for="excludeInput" class="popover-label">Exclude filenames containing (<code>exclude=</code>)</label>
                 <div class="popover-row">
                   <input id="excludeInput" type="text" placeholder="e.g. .srt, sample, temp" autocomplete="off" />
-                  <button id="clearExcludeBtn" type="button" class="btn btn-secondary btn-compact">Clear</button>
+                  <button id="clearExcludeBtn" type="button" class="btn btn-outline btn-compact">Clear</button>
                 </div>
-                <p class="popover-hint">Comma-separated terms are excluded server-side across listings and protocol feeds.</p>
+                <div class="popover-toggle-row">
+                  <label class="popover-check">
+                    <input type="checkbox" id="prefixModeCheck" />
+                    <span>Match filename prefix only (<code>typeahead=</code>)</span>
+                  </label>
+                </div>
+                <p class="popover-hint">Filters apply across listings and all protocol feeds.</p>
               </div>
             </div>
           </div>
-        </div>
 
-        <div class="topbar-right">
-          <div class="telemetry-pill-top" id="topTelemetryPill" title="Storage backend &amp; sync cycle">
-            <span id="topBackendText">Local FS</span>
-            <span class="telemetry-sep">·</span>
-            <span id="topCycleText">Cycle —</span>
-          </div>
-
-          <div class="control-group">
-            <label for="sortSelect" class="sr-only">Sort files</label>
-            <select id="sortSelect" class="select-control" aria-label="Sort files">
-              <option value="name">Name (A–Z)</option>
-              <option value="-name">Name (Z–A)</option>
-              <option value="date">Date (Newest)</option>
-              <option value="-date">Date (Oldest)</option>
-              <option value="-size">Size (Largest)</option>
-              <option value="size">Size (Smallest)</option>
-            </select>
-          </div>
-
+          <!-- Grid / Table Segmented Switch -->
           <div class="view-switcher" role="group" aria-label="View mode">
             <button id="gridViewBtn" type="button" class="view-btn active" data-view="grid" title="Grid view" aria-label="Grid view">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/>
-                <rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/>
+                <rect x="3" y="3" width="7" height="7" rx="1.2"/><rect x="14" y="3" width="7" height="7" rx="1.2"/>
+                <rect x="14" y="14" width="7" height="7" rx="1.2"/><rect x="3" y="14" width="7" height="7" rx="1.2"/>
               </svg>
             </button>
             <button id="tableViewBtn" type="button" class="view-btn" data-view="table" title="Table view" aria-label="Table view">
@@ -254,199 +320,202 @@
             </button>
           </div>
 
-          <button id="apiKeyBtn" type="button" class="btn btn-secondary btn-compact" title="Configure X-API-Key for uploads, inbox, and deletes">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/>
-            </svg>
-            <span class="hide-sm">API Key</span>
-            <span id="apiKeyDot" class="chip-dot chip-dot-ok" hidden></span>
+          <!-- Sort Dropdown -->
+          <div class="control-group">
+            <label for="sortSelect" class="sr-only">Sort files</label>
+            <select id="sortSelect" class="select-control" aria-label="Sort files">
+              <option value="name">Name A–Z</option>
+              <option value="-name">Name Z–A</option>
+              <option value="date">Newest first</option>
+              <option value="-date">Oldest first</option>
+              <option value="-size">Largest first</option>
+              <option value="size">Smallest first</option>
+            </select>
+          </div>
+
+          <!-- Light / Dark Theme Segmented Toggle -->
+          <button id="themeToggleBtn" type="button" class="theme-segmented" title="Toggle light or dark theme" aria-label="Toggle theme">
+            <span class="theme-seg theme-seg-light" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="4.5"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/>
+                <line x1="4.93" y1="4.93" x2="6.34" y2="6.34"/><line x1="17.66" y1="17.66" x2="19.07" y2="19.07"/>
+                <line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/>
+                <line x1="4.93" y1="19.07" x2="6.34" y2="17.66"/><line x1="17.66" y1="6.34" x2="19.07" y2="4.93"/>
+              </svg>
+            </span>
+            <span class="theme-seg theme-seg-dark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+            </span>
           </button>
 
-          <button id="themeToggleBtn" type="button" class="icon-btn" title="Toggle dark/light theme" aria-label="Toggle theme">
-            <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-              <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-            </svg>
-            <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          <button id="shareViewBtn" type="button" class="icon-btn hide-sm" title="Copy shareable link to this view" aria-label="Share view">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
             </svg>
           </button>
 
-          <a href="/" class="switcher-link">All UIs →</a>
+          <button id="openProtocolsBtn" type="button" class="icon-btn hide-sm" title="Open Connect / Feeds &amp; Mounts hub" aria-label="Connect feeds and mounts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/>
+            </svg>
+          </button>
         </div>
       </header>
 
-      <main class="workspace" id="workspace">
-        <!-- Workspace Header: Breadcrumbs + Share View + Connect & Expose -->
-        <div class="workspace-bar">
-          <nav class="breadcrumbs" id="breadcrumbs" aria-label="Breadcrumb"></nav>
+      <div class="workspace-body">
+        <main class="workspace" id="workspace">
+          <!-- Active Filter Pills Bar -->
+          <div id="activeFiltersBar" class="active-filters-bar" hidden></div>
 
-          <div class="workspace-actions">
-            <span id="resultSummary" class="result-summary">Loading…</span>
+          <!-- Passive Background Sync Notice Banner -->
+          <div id="pendingSyncBanner" class="sync-banner" hidden role="status">
+            <div class="sync-banner-content">
+              <span class="sync-banner-dot"></span>
+              <span id="pendingSyncText">
+                Storage updated. Silo's Snapshot cache refreshes automatically on the next background sync cycle.
+              </span>
+            </div>
+            <button id="dismissSyncBannerBtn" type="button" class="icon-btn icon-btn-sm" aria-label="Dismiss notice">✕</button>
+          </div>
 
-            <button id="shareViewBtn" type="button" class="btn btn-secondary btn-compact" title="Copy deep-link URL to current folder, filters, sort &amp; page">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
-                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+          <!-- Drag & Drop Full-Workspace Overlay -->
+          <div id="dropOverlay" class="drop-overlay" hidden>
+            <div class="drop-overlay-card">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
               </svg>
-              <span>Share View</span>
-            </button>
-
-            <button id="openProtocolsBtn" type="button" class="btn btn-accent-soft btn-compact" title="Open VLC playlists, RSS/OPDS feeds, WebDAV mount &amp; S3 endpoints for this view">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>
-              </svg>
-              <span>Connect / Feeds &amp; Mounts</span>
-            </button>
+              <h3>Drop files to upload</h3>
+              <p id="dropOverlayTarget">Files will be queued for upload</p>
+            </div>
           </div>
-        </div>
 
-        <!-- Active Filter Pills Bar -->
-        <div id="activeFiltersBar" class="active-filters-bar" hidden></div>
+          <!-- File Container (Grid / Table) -->
+          <section id="fileContainer" class="file-container" aria-live="polite"></section>
 
-        <!-- Passive Background Sync Notice Banner (shown after upload/delete until next /cycle/ tick) -->
-        <div id="pendingSyncBanner" class="sync-banner" hidden role="status">
-          <div class="sync-banner-content">
-            <span class="sync-banner-dot"></span>
-            <span id="pendingSyncText">
-              Storage updated. Silo's in-memory Cache is strictly read-only to HTTP requests — this view will auto-refresh on the next background sync cycle.
-            </span>
+          <!-- Server-Side Pagination Controls -->
+          <footer id="paginationBar" class="pagination-bar" hidden aria-label="Pagination">
+            <div id="paginationMeta" class="pagination-meta">Showing 0–0 of 0</div>
+            <div class="pagination-controls">
+              <button id="prevPageBtn" type="button" class="btn btn-outline btn-compact">← Prev</button>
+              <span id="pageIndicator" class="page-indicator">Page 1 of 1</span>
+              <button id="nextPageBtn" type="button" class="btn btn-outline btn-compact">Next →</button>
+            </div>
+          </footer>
+        </main>
+
+        <!-- Right Preview / Player Drawer (360px inline drawer using <dialog id="previewModal"> so #previewModal[open] E2E contract stays 100% intact while keeping workspace & sidebar visible!) -->
+        <dialog id="previewModal" class="preview-drawer" aria-label="File details and preview">
+          <div class="drawer-header">
+            <div class="drawer-header-text">
+              <span class="drawer-eyebrow">File Details</span>
+              <span id="previewSubTitle" class="drawer-subtitle"></span>
+            </div>
+            <div class="drawer-header-badges">
+              <span id="previewTypeBadge" class="type-pill" hidden>File</span>
+              <span id="previewCcBadge" class="cc-pill" hidden title="Auto-paired WebVTT subtitle track attached">CC</span>
+              <button class="icon-btn icon-btn-sm drawer-close" type="button" data-close-modal aria-label="Close preview">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            </div>
           </div>
-          <button id="dismissSyncBannerBtn" type="button" class="icon-btn icon-btn-sm" aria-label="Dismiss notice">✕</button>
-        </div>
 
-        <!-- Drag & Drop Full-Workspace Overlay -->
-        <div id="dropOverlay" class="drop-overlay" hidden>
-          <div class="drop-overlay-card">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="17 8 12 3 7 8"/>
-              <line x1="12" y1="3" x2="12" y2="15"/>
-            </svg>
-            <h3>Drop files to upload</h3>
-            <p id="dropOverlayTarget">Files will be queued for upload</p>
+          <div class="drawer-scroll">
+            <!-- Media Player / Image / Text Stage -->
+            <div id="previewStage" class="preview-stage"></div>
+
+            <!-- Viewer Mode Tabs (shown when overriding viewer or remuxing) -->
+            <div class="viewer-mode-bar" id="viewerModeBar" hidden>
+              <div id="viewerModeTabs" class="viewer-tabs" role="tablist" aria-label="Viewer override modes">
+                <button type="button" role="tab" class="viewer-tab" data-viewer-mode="video">Video</button>
+                <button type="button" role="tab" class="viewer-tab" data-viewer-mode="remux" id="viewerRemuxTab">
+                  <span>Remux MP4</span>
+                  <span id="viewerRemuxBadge" class="remux-tab-badge">FFmpeg</span>
+                </button>
+                <button type="button" role="tab" class="viewer-tab" data-viewer-mode="image">Image</button>
+                <button type="button" role="tab" class="viewer-tab" data-viewer-mode="audio">Audio</button>
+                <button type="button" role="tab" class="viewer-tab" data-viewer-mode="text">Text</button>
+              </div>
+            </div>
+
+            <div class="drawer-body">
+              <h2 id="previewTitle" class="drawer-title">Preview</h2>
+
+              <!-- Shadow Metadata Chips (#previewShadowSection + #previewShadowContent E2E contract!) -->
+              <div id="previewShadowSection" class="shadow-meta-box" hidden>
+                <div id="previewShadowContent" class="shadow-meta-content"></div>
+              </div>
+
+              <!-- Outline Actions: Download, Open in VLC, Share link, Remux MP4 (when -remux) -->
+              <div class="preview-actions">
+                <a id="previewDownloadBtn" class="btn btn-outline btn-block" download>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span>Download</span>
+                </a>
+
+                <a id="previewVlcXspfBtn" class="btn btn-outline btn-block" href="#" title="Open single-item XSPF playlist in VLC with paired subtitles">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M9.5 4h5l3.2 13H6.3L9.5 4Z"/><path d="M7.6 11.5h8.8"/><path d="M4 19.5h16"/>
+                  </svg>
+                  <span>Open in VLC</span>
+                </a>
+                <a id="previewVlcStreamBtn" href="#" hidden>vlc://</a>
+
+                <button id="previewDeepLinkBtn" type="button" class="btn btn-outline btn-block" title="Copy shareable link to this item">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/>
+                  </svg>
+                  <span>Share link</span>
+                </button>
+
+                <button id="previewRemuxBtn" type="button" class="btn btn-outline btn-block" hidden title="Stream fragmented MP4 via live FFmpeg remux (/remux/)">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+                    <polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+                  </svg>
+                  <span id="previewRemuxBtnLabel">Remux MP4</span>
+                </button>
+
+                <button id="previewCopyBtn" type="button" class="btn btn-outline btn-block">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                  </svg>
+                  <span>Copy Direct URL</span>
+                </button>
+
+                <button id="previewDeleteBtn" type="button" class="btn btn-danger-outline btn-block" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                  </svg>
+                  <span>Delete</span>
+                </button>
+              </div>
+
+              <!-- File Metadata Rows -->
+              <dl id="previewMeta" class="meta-list"></dl>
+            </div>
           </div>
-        </div>
-
-        <!-- File Container (Grid / Table) -->
-        <section id="fileContainer" class="file-container" aria-live="polite"></section>
-
-        <!-- Server-Side Pagination Controls -->
-        <footer id="paginationBar" class="pagination-bar" hidden aria-label="Pagination">
-          <div id="paginationMeta" class="pagination-meta">Showing 0–0 of 0</div>
-          <div class="pagination-controls">
-            <button id="prevPageBtn" type="button" class="btn btn-secondary btn-compact">← Prev</button>
-            <span id="pageIndicator" class="page-indicator">Page 1 of 1</span>
-            <button id="nextPageBtn" type="button" class="btn btn-secondary btn-compact">Next →</button>
-          </div>
-        </footer>
-      </main>
+        </dialog>
+      </div>
     </div>
   </div>
 
-  <!-- Rich Media Preview Modal -->
-  <dialog id="previewModal" class="modal modal-preview">
-    <div class="modal-header preview-modal-header">
-      <div class="modal-title-group">
-        <span id="previewTypeBadge" class="type-pill">File</span>
-        <span id="previewCcBadge" class="cc-pill" hidden title="Auto-paired WebVTT subtitle track attached">CC · Subtitles</span>
-        <h2 id="previewTitle" class="modal-title">Preview</h2>
-      </div>
-
-      <div class="preview-header-controls">
-        <!-- First-Class VLC Controls -->
-        <a id="previewVlcXspfBtn" class="btn btn-vlc btn-compact" href="#" title="Launch single-item XSPF in VLC with paired remote subtitles">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="5 3 19 12 5 21 5 3"/>
-          </svg>
-          <span>Open in VLC (.xspf)</span>
-        </a>
-        <a id="previewVlcStreamBtn" class="btn btn-secondary btn-compact" href="#" title="Open direct vlc:// protocol stream URL">
-          <span>vlc:// Stream</span>
-        </a>
-        <button class="icon-btn modal-close" type="button" data-close-modal aria-label="Close preview">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <!-- Viewer Mode Override Switcher Bar -->
-    <div class="viewer-mode-bar">
-      <span class="viewer-mode-label">Viewer Mode:</span>
-      <div id="viewerModeTabs" class="viewer-tabs" role="tablist" aria-label="Viewer override modes">
-        <button type="button" role="tab" class="viewer-tab" data-viewer-mode="video">Video</button>
-        <button type="button" role="tab" class="viewer-tab" data-viewer-mode="remux" id="viewerRemuxTab">
-          <span>Remux MP4</span>
-          <span id="viewerRemuxBadge" class="remux-tab-badge">FFmpeg</span>
-        </button>
-        <button type="button" role="tab" class="viewer-tab" data-viewer-mode="image">Image</button>
-        <button type="button" role="tab" class="viewer-tab" data-viewer-mode="audio">Audio</button>
-        <button type="button" role="tab" class="viewer-tab" data-viewer-mode="text">Text</button>
-      </div>
-    </div>
-
-    <div class="modal-body preview-layout">
-      <div id="previewStage" class="preview-stage"></div>
-
-      <aside class="preview-sidebar">
-        <!-- Shadow Metadata Section (.meta.json / S3) -->
-        <div id="previewShadowSection" class="shadow-meta-box" hidden>
-          <div class="meta-heading-row">
-            <h3 class="meta-heading">Shadow Metadata</h3>
-            <span class="meta-source-pill">.meta.json / S3</span>
-          </div>
-          <div id="previewShadowContent" class="shadow-meta-content"></div>
-        </div>
-
-        <h3 class="meta-heading">File Details</h3>
-        <dl id="previewMeta" class="meta-list"></dl>
-
-        <div class="preview-actions">
-          <button id="previewDeepLinkBtn" type="button" class="btn btn-secondary btn-block" title="Copy shareable UI deep-link that opens this exact file modal">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
-            </svg>
-            <span>Copy Deep-Link</span>
-          </button>
-
-          <button id="previewCopyBtn" type="button" class="btn btn-secondary btn-block">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-            </svg>
-            <span>Copy Direct URL</span>
-          </button>
-
-          <a id="previewDownloadBtn" class="btn btn-primary btn-block" download>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>
-            </svg>
-            <span>Download Raw File</span>
-          </a>
-
-          <button id="previewDeleteBtn" type="button" class="btn btn-danger btn-block">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-            </svg>
-            <span>Delete from Storage</span>
-          </button>
-        </div>
-      </aside>
-    </div>
-  </dialog>
-
-  <!-- "Connect & Expose" Protocol Hub Modal -->
+  <!-- "Connect" Protocol Hub Modal -->
   <dialog id="protocolsModal" class="modal modal-protocols">
     <div class="modal-header">
       <div class="modal-title-group">
-        <span class="type-pill type-video">Zero-Index Protocols</span>
-        <h2 class="modal-title">Connect, Stream &amp; Mount Current View</h2>
+        <h2 class="modal-title">Connect Feeds &amp; Mounts</h2>
       </div>
-      <button class="icon-btn modal-close" type="button" data-close-modal aria-label="Close protocol hub">
+      <button class="icon-btn icon-btn-sm modal-close" type="button" data-close-modal aria-label="Close protocol hub">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
         </svg>
@@ -462,17 +531,16 @@
   <dialog id="uploadModal" class="modal modal-upload">
     <div class="modal-header">
       <div class="modal-title-group">
-        <h2 class="modal-title">Ingest Files</h2>
-        <span id="uploadTargetPill" class="type-pill">Root</span>
+        <h2 class="modal-title">Upload / Inbox</h2>
+        <span id="uploadTargetPill" class="neutral-chip">Root</span>
       </div>
-      <button class="icon-btn modal-close" type="button" data-close-modal aria-label="Close upload dialog">
+      <button class="icon-btn icon-btn-sm modal-close" type="button" data-close-modal aria-label="Close upload dialog">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
         </svg>
       </button>
     </div>
 
-    <!-- Archive Upload vs Inbox Dropbox Tabs -->
     <div id="uploadModeTabs" class="upload-tabs" role="tablist" aria-label="Upload destination">
       <button type="button" role="tab" id="tabArchiveUpload" class="upload-tab active" data-upload-tab="archive">
         <span>Archive Upload</span>
@@ -487,10 +555,9 @@
     <div class="modal-body">
       <div id="uploadModeDescription" class="upload-mode-callout"></div>
 
-      <!-- Inbox Sender Input (shown when Inbox Dropbox tab is active) -->
       <div id="inboxSenderField" class="form-field" hidden>
-        <label for="inboxSenderInput" class="form-label">Sender / Subfolder Tag (`?user=`)</label>
-        <input id="inboxSenderInput" class="form-input" type="text" placeholder="e.g. alice, field-team, camera-01" autocomplete="off" />
+        <label for="inboxSenderInput" class="form-label">Sender / Subfolder Tag (<code>?user=</code>)</label>
+        <input id="inboxSenderInput" class="form-input" type="text" placeholder="e.g. alice, family, camera-01" autocomplete="off" />
         <span id="inboxTargetPreview" class="form-hint">Destination: <code>/inbox/</code></span>
       </div>
 
@@ -503,8 +570,8 @@
             <line x1="12" y1="3" x2="12" y2="15"/>
           </svg>
         </div>
-        <p class="dropzone-title">Drag &amp; drop files here, or <span class="text-accent">browse</span></p>
-        <p class="dropzone-sub">Multi-file XHR upload with progress &amp; optional <code>X-API-Key</code></p>
+        <p class="dropzone-title">Drag &amp; drop files here, or <span class="text-primary-link">browse</span></p>
+        <p class="dropzone-sub">Multi-file upload with progress &amp; optional <code>X-API-Key</code></p>
       </div>
 
       <ul id="uploadQueue" class="upload-queue"></ul>
@@ -520,23 +587,23 @@
       </div>
 
       <p class="cache-integrity-note">
-        <strong>Read-Only Cache Integrity:</strong> Uploaded files are written directly to storage and appear automatically on the next background sync cycle (polled passively every 10s via <code>GET /cycle/</code>).
+        <strong>Zero-Syscall Snapshot Cache:</strong> Uploaded files are written to storage and appear automatically on the next background sync cycle.
       </p>
     </div>
 
     <div class="modal-footer">
-      <button class="btn btn-secondary" type="button" data-close-modal>Cancel</button>
-      <button id="startUploadBtn" class="btn btn-primary" type="button" disabled>Upload Files</button>
+      <button class="btn btn-outline" type="button" data-close-modal>Cancel</button>
+      <button id="startUploadBtn" class="btn btn-outline-strong" type="button" disabled>Start Upload</button>
     </div>
   </dialog>
 
-  <!-- API Key Modal -->
+  <!-- API Key & Telemetry Modal -->
   <dialog id="apiKeyModal" class="modal modal-apikey">
     <div class="modal-header">
       <div class="modal-title-group">
-        <h2 class="modal-title">API Key Authentication</h2>
+        <h2 class="modal-title">Server Settings &amp; API Key</h2>
       </div>
-      <button class="icon-btn modal-close" type="button" data-close-modal aria-label="Close API key dialog">
+      <button class="icon-btn icon-btn-sm modal-close" type="button" data-close-modal aria-label="Close settings dialog">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
         </svg>
@@ -544,17 +611,20 @@
     </div>
     <div class="modal-body">
       <p class="form-hint" style="margin-top:0; margin-bottom:0.85rem;">
-        Stored locally in your browser (<code>localStorage</code>) and sent as the <code>X-API-Key</code> header on <code>POST /upload/</code>, <code>POST /inbox/</code>, and <code>DELETE</code> requests when Silo is started with <code>-apikey</code>.
+        Stored locally in <code>localStorage</code> and sent as <code>X-API-Key</code> on <code>POST /upload/</code>, <code>POST /inbox/</code>, and <code>DELETE</code> requests when Silo runs with <code>-apikey</code>.
       </p>
       <div class="form-field">
-        <label for="apiKeyInput" class="form-label">X-API-Key Value</label>
+        <label for="apiKeyInput" class="form-label">X-API-Key</label>
         <input id="apiKeyInput" class="form-input" type="password" placeholder="Enter server API key…" autocomplete="off" />
+      </div>
+      <div class="settings-links">
+        <a href="/" class="text-primary-link">Responsive Phone &amp; Tablet UI (/) →</a>
       </div>
     </div>
     <div class="modal-footer">
-      <button id="clearApiKeyBtn" type="button" class="btn btn-danger">Clear Key</button>
-      <button class="btn btn-secondary" type="button" data-close-modal>Cancel</button>
-      <button id="saveApiKeyBtn" type="button" class="btn btn-primary">Save Key</button>
+      <button id="clearApiKeyBtn" type="button" class="btn btn-danger-outline">Clear Key</button>
+      <button class="btn btn-outline" type="button" data-close-modal>Cancel</button>
+      <button id="saveApiKeyBtn" type="button" class="btn btn-outline-strong">Save Key</button>
     </div>
   </dialog>
 

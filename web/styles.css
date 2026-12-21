@@ -252,7 +252,9 @@ input:focus-visible,
   display: none;
 }
 
-.desktop-cols-head {
+.desktop-cols-head,
+.desktop-connect-section,
+.desktop-view-switch {
   display: none;
 }
 
@@ -1176,13 +1178,117 @@ input:focus-visible,
 }
 
 /* --------------------------------------------------------------------------
-   Desktop Web Layout (>= 1200px): Rail + Full Multi-Column Explorer + Preview
+   Desktop Web Layout (>= 1200px): 260px Sidebar (Connect Feeds) + Grid/Table Explorer + 360px Preview
    -------------------------------------------------------------------------- */
 
 @media (min-width: 1200px) {
   .category-rail {
-    width: 220px;
-    flex: 0 0 220px;
+    width: 260px;
+    flex: 0 0 260px;
+    background: var(--surface-elevated);
+  }
+
+  :root[data-theme="dark"] .category-rail {
+    background: #141210;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .category-rail {
+      background: #141210;
+    }
+  }
+
+  .desktop-connect-section {
+    display: flex;
+    flex-direction: column;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+  }
+
+  .desktop-connect-heading {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    padding: 0 12px 6px;
+  }
+
+  .desktop-connect-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .desktop-connect-item {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 12px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.875rem;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .desktop-connect-item:hover {
+    background: var(--surface-hover);
+  }
+
+  .desktop-connect-icon {
+    width: 18px;
+    height: 18px;
+    color: var(--secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .desktop-connect-icon svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .desktop-view-switch {
+    display: inline-flex;
+    align-items: center;
+    height: 38px;
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .desktop-view-btn {
+    width: 34px;
+    height: 30px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+
+  .desktop-view-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .desktop-view-btn.is-active {
+    background: var(--surface-elevated);
+    color: var(--text);
   }
 
   .browse-column {
@@ -1203,6 +1309,10 @@ input:focus-visible,
     color: var(--text-muted);
   }
 
+  .web-app.desktop-grid-mode .desktop-cols-head {
+    display: none;
+  }
+
   .file-item {
     display: grid;
     grid-template-columns: minmax(220px, 1fr) 100px 100px 130px 44px;
@@ -1210,6 +1320,62 @@ input:focus-visible,
     height: 56px;
     min-height: 56px;
     background: var(--surface);
+  }
+
+  /* Desktop Grid Mode (>= 1200px) — neutral card top with centered 48px tinted type-icon tile */
+  .web-app.desktop-grid-mode .file-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 16px;
+    padding: 18px;
+  }
+
+  .web-app.desktop-grid-mode .file-item {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    height: auto;
+    min-height: 188px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    position: relative;
+    gap: 10px;
+  }
+
+  .web-app.desktop-grid-mode .file-item.is-selected {
+    border: 2px solid var(--primary);
+    background: var(--selected-row);
+  }
+
+  .web-app.desktop-grid-mode .file-lead {
+    flex-direction: column;
+    align-items: flex-start !important;
+    gap: 12px !important;
+  }
+
+  .web-app.desktop-grid-mode .file-tile {
+    width: 48px;
+    height: 48px;
+    border-radius: 12px;
+    align-self: center;
+    margin: 14px 0 8px;
+  }
+
+  .web-app.desktop-grid-mode .file-sub {
+    display: block;
+    margin-top: 2px;
+  }
+
+  .web-app.desktop-grid-mode .file-desktop-col {
+    display: none;
+  }
+
+  .web-app.desktop-grid-mode .file-more-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
   }
 
   .file-lead {
@@ -1233,8 +1399,8 @@ input:focus-visible,
   }
 
   .player-column {
-    width: 380px;
-    flex: 0 0 380px;
+    width: 360px;
+    flex: 0 0 360px;
   }
 }
 
