@@ -4,7 +4,7 @@
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
-#   SILO_VERSION=v1.1.1 INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
+#   SILO_VERSION=v1.2.0 INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
 
 set -eu
 
