@@ -100,6 +100,39 @@ func TestGranaryAmber_AuthReadonlyTraversalAndZeroSyscallSnapshot(t *testing.T) 
 		}
 	}
 
+	// 2b. Same-origin CSRF check on cookie-authenticated POST/DELETE:
+	// Cross-port localhost (e.g. media port 8000), external origins, null Origin, cross-site Sec-Fetch-Site,
+	// and missing Origin+Referer must all be rejected with 403 Forbidden, while same-origin control port succeeds.
+	sessionCookie := &http.Cookie{Name: desktopSessionCookie, Value: ds.token}
+	crossOriginCases := []struct {
+		name    string
+		headers map[string]string
+		want    int
+	}{
+		{"cross-port localhost Origin", map[string]string{"Origin": "http://127.0.0.1:8000"}, http.StatusForbidden},
+		{"external Origin", map[string]string{"Origin": "https://evil.attacker.invalid"}, http.StatusForbidden},
+		{"null Origin", map[string]string{"Origin": "null"}, http.StatusForbidden},
+		{"same-site cross-port Sec-Fetch-Site", map[string]string{"Origin": "http://127.0.0.1:45234", "Sec-Fetch-Site": "same-site"}, http.StatusForbidden},
+		{"cross-site Sec-Fetch-Site", map[string]string{"Sec-Fetch-Site": "cross-site"}, http.StatusForbidden},
+		{"cross-port Referer without Origin", map[string]string{"Referer": "http://127.0.0.1:8000/"}, http.StatusForbidden},
+		{"missing Origin and Referer", map[string]string{}, http.StatusForbidden},
+		{"same-origin Origin header", map[string]string{"Origin": "http://127.0.0.1:45234", "Sec-Fetch-Site": "same-origin"}, http.StatusOK},
+		{"same-origin localhost Referer fallback", map[string]string{"Referer": "http://localhost:45234/"}, http.StatusOK},
+	}
+	for _, tc := range crossOriginCases {
+		req := httptest.NewRequest(http.MethodPost, "/api/desktop/theme", strings.NewReader(`{"theme":"light"}`))
+		req.Host = "127.0.0.1:45234"
+		req.AddCookie(sessionCookie)
+		for k, v := range tc.headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("cookie POST /api/desktop/theme (%s): got %d, want %d (%s)", tc.name, rec.Code, tc.want, rec.Body.String())
+		}
+	}
+
 	doReq := func(method, path string, body any, extraHeaders map[string]string) *httptest.ResponseRecorder {
 		t.Helper()
 		var rdr io.Reader

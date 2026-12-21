@@ -240,7 +240,7 @@ def run_cuj1_on_installed_deb(deb_path: pathlib.Path, expected_version: str) -> 
                 st_apply, _ = http_req(
                     f"{rec['controlUrl']}/api/desktop/apply",
                     method="POST",
-                    headers={"Cookie": session_cookie, "Content-Type": "application/json"},
+                    headers={"Cookie": session_cookie, "Origin": rec["controlUrl"], "Content-Type": "application/json"},
                     body=json.dumps(cur_cfg).encode("utf-8"),
                 )
                 assert st_apply == 200
@@ -316,7 +316,7 @@ def run_cuj1_on_installed_deb(deb_path: pathlib.Path, expected_version: str) -> 
                 st_q, _ = http_req(
                     f"{rec['controlUrl']}/api/desktop/quit",
                     method="POST",
-                    headers={"Cookie": session_cookie},
+                    headers={"Cookie": session_cookie, "Origin": rec["controlUrl"]},
                 )
                 assert st_q == 200
 

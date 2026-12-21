@@ -956,6 +956,55 @@ func (d *desktopServer) isAuthenticated(r *http.Request) bool {
 	return false
 }
 
+func (d *desktopServer) matchesControlOrigin(rawOrigin, reqHost string) bool {
+	const prefix = "http://"
+	if !strings.HasPrefix(rawOrigin, prefix) {
+		return false
+	}
+	hostPort := rawOrigin[len(prefix):]
+	if hostPort == "" || strings.Contains(hostPort, "/") {
+		return false
+	}
+	if !d.validHostHeader(hostPort) {
+		return false
+	}
+	if d.controlPort <= 0 {
+		_, wantPort, err1 := net.SplitHostPort(reqHost)
+		_, gotPort, err2 := net.SplitHostPort(hostPort)
+		if err1 != nil || err2 != nil || wantPort != gotPort {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *desktopServer) validMutationSameOrigin(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return true
+	}
+	if hdr := strings.TrimSpace(r.Header.Get("X-Silo-Desktop-Token")); hdr != "" && pathutil.SecretEqual(hdr, d.token) {
+		return true
+	}
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		return d.matchesControlOrigin(orig, r.Host)
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		const prefix = "http://"
+		if !strings.HasPrefix(ref, prefix) {
+			return false
+		}
+		rest := ref[len(prefix):]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			rest = rest[:slash]
+		}
+		return d.matchesControlOrigin(prefix+rest, r.Host)
+	}
+	return false
+}
+
 func writeDesktopJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -1000,6 +1049,10 @@ func (d *desktopServer) handler() http.Handler {
 			}
 			if method != "" && r.Method != method {
 				writeDesktopError(w, http.StatusMethodNotAllowed, "Method not allowed")
+				return
+			}
+			if !d.validMutationSameOrigin(r) {
+				writeDesktopError(w, http.StatusForbidden, "Cross-origin desktop control request forbidden")
 				return
 			}
 			fn(w, r)

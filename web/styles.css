@@ -392,6 +392,17 @@ input:focus-visible,
 
 .search-field::placeholder {
   color: var(--text-subtle);
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .search-field {
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .search-field {
+    background: var(--bg);
+  }
 }
 
 /* Filter Chips (36px visible height inside 44px hit area, gap 8px; text fill, NEVER amber) */
@@ -1073,11 +1084,12 @@ input:focus-visible,
     }
   }
 
-  /* List Pane (~45%) */
+  /* List Pane (~45% of content area) */
   .browse-column {
     display: flex !important;
-    flex: 0 0 45%;
-    max-width: 45%;
+    flex: 9 1 0;
+    min-width: 0;
+    max-width: none;
     height: 100dvh;
     padding-bottom: 0;
     border-right: 1px solid var(--border);
@@ -1105,10 +1117,11 @@ input:focus-visible,
     border-left-color: var(--primary);
   }
 
-  /* Preview Pane (~55%) */
+  /* Preview Pane (~55% of content area) */
   .player-column {
     display: flex !important;
-    flex: 1 1 55%;
+    flex: 11 1 0;
+    min-width: 0;
     min-height: 0;
     height: 100dvh;
     overflow-y: auto;
@@ -1150,6 +1163,7 @@ input:focus-visible,
     width: 320px;
     padding: 14px;
     border-radius: 16px;
+    background: var(--surface-elevated);
     border: 1px solid var(--border-strong);
     box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
     animation: none;

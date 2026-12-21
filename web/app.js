@@ -708,9 +708,27 @@
       }
     });
 
+    var sheetEl = $("openInSheet");
+    sheetEl.style.top = "";
+    sheetEl.style.bottom = "";
+    sheetEl.style.right = "";
+
     $("openInScrim").hidden = false;
-    $("openInSheet").hidden = false;
+    sheetEl.hidden = false;
     $("openInPopoverBtn").setAttribute("aria-expanded", "true");
+
+    if (!isPhoneViewport() && triggerEl && typeof triggerEl.getBoundingClientRect === "function") {
+      var rect = triggerEl.getBoundingClientRect();
+      var sheetHeight = sheetEl.offsetHeight || 396;
+      var rightOffset = Math.max(16, Math.round(window.innerWidth - rect.right));
+      sheetEl.style.right = rightOffset + "px";
+      if (rect.top >= sheetHeight + 16) {
+        sheetEl.style.bottom = Math.round(window.innerHeight - rect.top + 8) + "px";
+      } else {
+        sheetEl.style.bottom = "auto";
+        sheetEl.style.top = Math.min(window.innerHeight - sheetHeight - 12, Math.round(rect.bottom + 8)) + "px";
+      }
+    }
 
     var firstFocusable = listEl.querySelector("a, button") || $("closeSheetBtn");
     if (firstFocusable) firstFocusable.focus();

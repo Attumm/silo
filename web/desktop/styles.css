@@ -470,6 +470,7 @@ input:focus-visible,
 
 .toggle-input:checked + .toggle-track .toggle-knob {
   transform: translateX(18px);
+  background: var(--on-secondary);
 }
 
 .toggle-input:focus-visible + .toggle-track {
@@ -715,6 +716,19 @@ input:focus-visible,
 
 .search-input::placeholder {
   color: var(--text-subtle);
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .search-input {
+  background: var(--bg);
+  border-color: var(--border-strong);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .search-input {
+    background: var(--bg);
+    border-color: var(--border-strong);
+  }
 }
 
 .view-switch {
@@ -1221,6 +1235,7 @@ input:focus-visible,
 
   .toggle-input:checked + .toggle-track .toggle-knob {
     transform: translateX(14px);
+    background: var(--on-secondary);
   }
 
   .rail-qr-btn {
