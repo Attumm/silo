@@ -10,7 +10,7 @@ badge: "Start Here"
 
 ## Native Desktop App (No Terminal Required)
 
-Open **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or click the auto-detected download button on the [Silo Home Page](https://attumm.github.io/silo/)):
+Open **[Silo Downloads](../../downloads/)** or **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or click the auto-detected download button on the [Silo Home Page](../../)):
 
 - **macOS (`WKWebView` + Menu-Bar Tray)**: Open `Silo-<version>-macOS-arm64.dmg` (Apple Silicon) or `Silo-<version>-macOS-amd64.dmg` (Intel), drag **`Silo.app`** to **`Applications`**, and double-click to launch.
 - **Windows (`WebView2` + System Tray)**: Double-click `Silo-<version>-Windows-x64.exe` or `Silo-<version>-Windows-arm64.exe` — opens in its own native desktop window and lives in the Windows System Tray when closed.
@@ -27,7 +27,7 @@ curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh
 To install into `~/.local/bin` without `sudo`, or pin a version:
 
 ```bash
-SILO_VERSION=v1.1.1 INSTALL_DIR="$HOME/.local/bin" \
+SILO_VERSION=v1.2.0 INSTALL_DIR="$HOME/.local/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh)"
 ```
 

@@ -6,7 +6,7 @@ relativeURLs = false
 disableKinds = ["taxonomy", "term", "RSS"]
 
 [params]
-  version = "1.1.1"
+  version = "1.2.0"
   github = "https://github.com/Attumm/silo"
   tagline = "Serve your own files across every device & native app you already own — from a single zero-dependency Go binary."
 

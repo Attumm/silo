@@ -13,7 +13,12 @@ Point Silo at a folder (or an S3 bucket) and it is instantly available as a web 
 
 Silo indexes your files into memory in the background, so browsing, searching and feeds never touch the disk. That is what makes it safe to put on the internet: one process can serve millions of requests per hour, and a traffic spike costs you RAM lookups, not disk I/O.
 
-<p align="center"><img src="docs/static/screenshot-modern.png" alt="Silo web UI showing a media library with music, video, photos and books, plus feed and mount links for VLC, DLNA, Subsonic, OPDS and WebDAV" width="900"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/static/screenshot-modern-dark.png">
+    <img src="docs/static/screenshot-modern.png" alt="Silo web UI showing a media library with music, video, photos and books, ShadowMeta tags, and feed and mount links for VLC, DLNA, Subsonic, OPDS, WebDAV and S3" width="900">
+  </picture>
+</p>
 
 [Quick start](#quick-start) | [Use it with…](#use-it-with) | [Sharing online](#sharing-it-online) | [How it compares](#how-silo-compares) | [Configuration](#configuration) | [How it works](#how-it-works) | [Docs](https://attumm.github.io/silo/)
 
@@ -21,19 +26,19 @@ Silo indexes your files into memory in the background, so browsing, searching an
 
 ## Features
 
-* **One folder, every screen**: browser, Smart TV (DLNA), VLC / MPV, music apps (OpenSubsonic), podcast apps (RSS), e-readers (OPDS), Finder / Explorer (WebDAV) and S3 tools.
+* **One folder, every screen**: responsive phone & tablet web app (`/`), full desktop browser workspace (`/modern/`), Smart TV (DLNA), VLC / MPV, music apps (OpenSubsonic), podcast apps (RSS), e-readers (OPDS), Finder / Explorer (WebDAV) and S3 tools.
 * **Built for online traffic**: requests are served from an in-memory index, never from disk scans. Instant search and listings, even for huge libraries.
 * **Safe to share**: read-only mode, API-key protected writes, a write-only upload inbox for guests, and built-in HTTPS.
 * **Plays in the browser**: seekable video, automatic subtitles (`.srt` converted on the fly), and optional `.mkv` remuxing.
 * **Local folders or S3**: serve from disk, or put a fast cached front on AWS S3, Cloudflare R2, MinIO or Garage.
 * **No database**: titles, tags and album art come from your files (or small sidecar files next to them).
-* **One static binary (or ~4 MB desktop app)**: native macOS (`.dmg`), Windows (`.exe`), and Linux (`.AppImage` / `.deb`) desktop app with menu-bar/tray icon, plus static CLI binaries and Docker. Zero Go dependencies, zero npm, zero Electron.
+* **One static binary (or ~4 MB desktop app)**: native macOS (`.dmg`), Windows (`.exe`), and Linux (`.AppImage` / `.deb`) desktop app with built-in file explorer, preview pane, Wi-Fi QR card, and menu-bar/tray icon, plus static CLI binaries and Docker. Zero Go dependencies, zero npm, zero Electron.
 
 ## Quick start
 
 **Desktop App (no terminal required)**
 
-Download the ~4 MB native app from [attumm.github.io/silo](https://attumm.github.io/silo/) or [Releases](https://github.com/Attumm/silo/releases/latest) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+Download the ~4 MB native app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.0`)](https://github.com/Attumm/silo/releases/tag/v1.2.0) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
 
 **Docker**
 ```bash

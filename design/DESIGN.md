@@ -1,11 +1,13 @@
 # Silo Design System: Granary Amber (LOCKED)
 
-> **Status: LOCKED (approved 2026-12-20).** This is the approved visual direction for the Silo desktop app, web UI and icon.
+> **Status: LOCKED (approved 2026-12-21).** This is the approved visual direction for the Silo desktop app, browser web UI (`/modern/` & `/`), website/docs (`attumm.github.io/silo/`), README frontpage screenshot, and icon.
 > Do not change the palette, layout or icon without explicit owner approval.
 
 - **Main theme:** Light (white). **Second theme:** Dark (matching).
 - **Layout:** V2 + File Explorer, with three panes: control sidebar, file explorer and preview.
 - **Phone & tablet:** the web UI opened after scanning the QR code, in the same style (§4).
+- **Website (`attumm.github.io/silo/`):** Landing, Downloads and Docs pages in the same style (§5).
+- **Browser Web UI mode (`/modern/` & desktop `/`) + README frontpage screenshot:** full desktop-browser media workspace in the same style (§6).
 - **Icon:** an amber folder fanning out to three teal device nodes.
 
 | Light (main) | Dark (second) |
@@ -165,3 +167,83 @@ These screens use the same locked Granary Amber tokens (§1) and the same file-t
 
 > [!NOTE]
 > I inspected all four images for artifacts and found none in the delivered versions. My first tablet render broke two rules: the selected rail item was a solid amber fill, competing with Play, and the video icons were amber. I corrected both by editing that image, so the tablet mockups follow the type colors and the one-primary-action rule. The orange cone next to VLC in the sheet is VLC's own app icon, not a Silo color.
+
+---
+
+## 5. Website: `attumm.github.io/silo/`
+
+Docs and download site, in the locked Granary Amber style. Light is the main theme; dark follows `prefers-color-scheme` and has a toggle in the nav. It uses the tokens from §1. Rule: **one solid amber fill per page**, always the main download button.
+
+### Landing (1440)
+| Light (main) | Dark (second) |
+|---|---|
+| ![Landing light](mockups/web-landing-light.png) | ![Landing dark](mockups/web-landing-dark.png) |
+
+### Downloads (1440)
+| Light (main) | Dark (second) |
+|---|---|
+| ![Downloads light](mockups/web-downloads-light.jpg) | ![Downloads dark](mockups/web-downloads-dark.jpg) |
+
+### Docs (1440)
+| Light (main) | Dark (second) |
+|---|---|
+| ![Docs light](mockups/web-docs-light.jpg) | ![Docs dark](mockups/web-docs-dark.jpg) |
+
+### Phone (390): Landing · Downloads · Docs
+| Light (main) | Dark (second) |
+|---|---|
+| ![Website phone light](mockups/web-phone-light.jpg) | ![Website phone dark](mockups/web-phone-dark.jpg) |
+
+### Layout grid
+
+| Breakpoint | Columns | Gutter | Outer margin | Max content |
+|---|---|---|---|---|
+| Desktop ≥ 1200px (designed at 1440) | 12 | 24px | 80px | **1200px**, centered |
+| Tablet 600–1199px | 8 | 24px | 40px | fluid |
+| Phone < 600px (designed at 390) | 4 | 16px | 20px | fluid |
+
+- **Spacing scale:** 4 / 8 / 12 / 16 / 24 / 32 / 48 / 64 / 96px. Sections separated by 96px on desktop and 64px on phone.
+- **Type scale:** Hero H1 56/64 (desktop) / 34/40 (phone), H1 40/48, H2 28/36, H3 20/28, Body 17/28, Small 14/20, Code 14/22.
+- **Docs layout:** left nav 256px, content up to 760px, "On this page" column 224px (hidden < 1200px; left nav becomes a drawer < 900px).
+
+### Website component rules
+
+| Component | Rule |
+|---|---|
+| **Nav bar** | 64px, sticky (`bg` at 85% opacity + backdrop blur + `border` bottom line). Left: icon (28px) + "Silo" + version tag (neutral `surface-elevated` chip, never teal or amber). Center: Docs, Downloads, GitHub. Right: theme toggle and "Star on GitHub" (outline). Active link: `primary` text with 2px underline. Phone: hamburger menu sheet. |
+| **Hero** | Desktop 6/6 columns. Left: app icon (56px), H1 ("Serve your own files to every app & device you already own."), subline (`text-muted`), then **Download for {OS}** button (`primary`, 52px tall, the ONLY amber fill on the page), with meta line "{arch} · v{version} · Other downloads". Right: real V2 desktop explorer screenshot in matching theme, 12px radius, soft shadow. Phone: stacked and centered. |
+| **OS detection** | Uses `navigator.userAgentData.getHighEntropyValues(['platform','architecture'])`, falling back to `navigator.userAgent`, wired to latest GitHub Release assets. Labels: macOS ("Apple Silicon" or "Intel"), Windows ("x64" or "ARM64"), Linux ("AppImage"). Fallback: "Download Silo" → Downloads section/page. Phone visitors see "Get it for your computer →". |
+| **"Works with" strip** | Uppercase caption ("WORKS WITH ANYTHING THAT PLAYS MEDIA", 12px `text-muted`). 36px `border` pills with 16px icon + "Device · Protocol": Smart TVs · DLNA, Music apps · OpenSubsonic, Finder / Explorer · WebDAV, Podcasts · RSS, E-readers · OPDS, VLC / mpv, S3 clients, Browsers. Wraps on desktop, scrolls horizontally on phone. |
+| **"Why" cards** | 3 columns on desktop, stacked on phone (`surface`, `border`, 12px radius, 24px padding, 40px teal-tinted icon tile). Cards: *One-click QR*, *Snapshot cache* (zero-syscall reads, built to scale on servers), *Zero dependencies, secure* (read-only, API key). |
+| **Command builder** | `surface` card split 5/7 on desktop, stacked on phone. Left: toggle chips (44px hit area; selected = `#FEF3C7` light / `#2A2416` dark + 1px `primary` border + ✓; unselected = outline) + folder/port inputs. Right: live command code block + Copy button ("Copied ✓" in `success` for 2s with `aria-live="polite"`). |
+| **Code blocks** | Background `#1C1917` (light) or `#141210` with `border` (dark). Syntax: command `#FBBF24`, flags/numbers `#2DD4BF`, paths/strings `#F5F0E8`, comments `#A8A29E` (all AA). Copy button top-right. |
+| **Downloads page** | 3-column grid on desktop, 1 column on phone: macOS, Windows, Linux, CLI binaries, Docker, Build from source. **Detected OS card:** tinted background (`#FEF3C7` / `#2A2416`), 2px `primary` border, "Detected" badge (moved first on phone). Its main build is the page's single amber fill; all other buttons are outline. |
+| **Docs page** | Left nav 12px uppercase `text-muted` section headers, 36px rows; active row = tint background + 3px `primary` left bar + `text` label. Callouts: Tip = teal tint + teal left border; Warning = `warning` tint. Right column "On this page" scroll-spy. |
+
+---
+
+## 6. Browser Web UI Mode (`/modern/` & Desktop `/`) + README Frontpage Screenshot
+
+This is the full media workspace a visitor sees in a laptop or desktop browser at `/modern/` (and desktop `/` ≥ 1200px) when browsing a running Silo server. Unlike `silo-desktop`, it **has no OS folder picker and no server toggles**. Light is the main theme; dark is the matching second theme.
+
+| Light (main — also the README frontpage screenshot) | Dark (second) |
+|---|---|
+| ![Web UI light](mockups/webui-desktop-light.jpg) | ![Web UI dark](mockups/webui-desktop-dark.jpg) |
+
+### Layout (1440 × 900)
+
+| Region | Size | Contents |
+|---|---|---|
+| **Sidebar** | 260px fixed (`#F5F0E8` light / `#141210` dark) | App icon (32px) + "Silo". **Upload / Inbox** (`primary` fill, 40px; shown when uploads or inbox are enabled — the **only** amber fill on screen). **Media Library** rows with right-aligned counts (All Items, Videos, Audio, Images, Documents). **Folders**: collapsible tree with amber folder icons. **Connect**: VLC playlist (`.xspf`), Podcast RSS, E-books OPDS, Music Subsonic, WebDAV, S3 Gateway, Smart TV DLNA — teal outline icons with `text` label (copy/open popover). Footer: teal "Connected" dot, backend label, read-only badge when `-readonly`. |
+| **Top bar** | 64px | Breadcrumb, search (`⌘K` or `/`), Grid/Table segmented switch, sort dropdown, light/dark toggle. |
+| **Workspace** | flexible | **Grid**: auto-fill cards ≥ 190px wide, 16px gap. **Table**: Name, Kind, Size, Modified, Meta. |
+| **Right drawer / modal** | 360px drawer (or modal, preserving existing `/modern/` DOM hooks `#previewModal`, `#previewStage`, `#previewShadowSection`, `#previewShadowContent`) | HTML5 video player with WebVTT `<track>` subtitles (**CC**) + scrub bar in `primary`, audio player, image/doc preview, ShadowMeta chips (`1280×720`, duration, codec), and outline actions: Download, Open in VLC, Share link, Remux MP4 (for `.mkv`/non-MP4 when `-remux`). |
+
+### Component & README screenshot rules
+
+- **Media card:** `surface` background, `border`, 12px radius. Top area 120px tall with thumbnail or centered 48px tinted type-icon tile on neutral `surface` (in BOTH light and dark — do not tint the whole card top). Type label, name, `size · date`, and one ShadowMeta chip. Selected card: 2px `primary` border + tint body (`#FEF3C7` / `#2A2416`).
+- **Selected Media Library row:** tint background with `text` label and `primary` count — never solid amber fill.
+- **Read-only server:** when uploads and inbox are both disabled, **Upload / Inbox** is hidden (or disabled outline) and a "Read-only" chip shows in the sidebar footer; no other button turns solid amber.
+- **README & docs frontpage screenshot (`docs/static/screenshot-modern.png`):**
+  - Replace the old dark-purple `docs/static/screenshot-modern.png` with a real crisp **2× (2880×1800, < 600 KB)** screenshot of the built Granary Amber `/modern/` Web UI in **light theme** (grid view, demo media covering all 5 file types, a video selected with the preview/player + ShadowMeta + Connect links visible; zero personal paths or real IPs).
+  - Also save a dark counterpart `docs/static/screenshot-modern-dark.png` and use `<picture>` with `(prefers-color-scheme: dark)` in `README.md` so GitHub light/dark viewers each get the matching screenshot while `docs/static/screenshot-modern.png` remains the default light image.

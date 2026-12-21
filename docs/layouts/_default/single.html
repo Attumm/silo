@@ -1,14 +1,19 @@
 {{ define "main" }}
-<article class="prose">
-  {{ with .Params.badge }}<div class="eyebrow">{{ . }}</div>{{ end }}
-  <h1>{{ .Title }}</h1>
-  {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
+<article class="docs-article prose">
+  <nav class="docs-breadcrumb" aria-label="Breadcrumb">
+    <a href="{{ "getting-started/quickstart/" | relURL }}">Docs</a>
+    <span aria-hidden="true">›</span>
+    <span>{{ humanize .Section }}</span>
+  </nav>
 
-  <div class="prose-body">
+  <h1>{{ .Title }}</h1>
+  {{ with .Description }}<p class="prose-lead">{{ . }}</p>{{ end }}
+
+  <div class="prose-body" id="proseBody">
     {{ .Content }}
   </div>
 
-  <footer class="pager">
+  <footer class="docs-pager">
     {{ with .NextInSection }}
       <a class="pager-card" href="{{ .RelPermalink }}">
         <span class="pager-dir">← Previous</span>
@@ -26,12 +31,14 @@
 {{ end }}
 
 {{ define "toc" }}
-{{ if and .TableOfContents (gt (len .TableOfContents) 80) }}
-<aside class="toc">
-  <div class="toc-inner">
-    <div class="toc-title">On this page</div>
+{{ if and .TableOfContents (gt (len .TableOfContents) 60) }}
+<aside class="docs-toc" id="docsToc" aria-label="On this page">
+  <div class="docs-toc-inner">
+    <div class="docs-toc-title">On this page</div>
     {{ .TableOfContents }}
   </div>
 </aside>
+{{ else }}
+<aside class="docs-toc" aria-hidden="true"></aside>
 {{ end }}
 {{ end }}

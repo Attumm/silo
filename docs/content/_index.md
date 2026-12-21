@@ -8,7 +8,7 @@ Because `silo` indexes your folder (or S3 bucket) once into memory on a backgrou
 
 | What You Want to Do | Best Apps to Use | Flag Needed | URL / Connection |
 | :--- | :--- | :--- | :--- |
-| **Browse, preview & share in browser** | Chrome, Safari, Firefox | *(always on)* | `http://<host>:8000/modern/` (chooser at `/`) |
+| **Browse, preview & share in browser** | Chrome, Safari, Firefox (desktop, phone & tablet) | *(always on)* | `http://<host>:8000/modern/` (responsive phone & tablet UI at `/`) |
 | **Watch movies on a Smart TV** | LG webOS, Samsung Tizen, Sony/Google TV, VLC | `-dlna=true` | Auto-discovered on Wi-Fi/LAN (`Silo (...)`) |
 | **Stream your music library** | Supersonic, Feishin, Symfonium, Amperfy | `-subsonic=true` | Server URL: `http://<host>:8000` |
 | **Listen to audiobooks as a podcast** | Apple Podcasts, Pocket Casts, AntennaPod | *(always on)* | `http://<host>:8000/list/rss/?dirs=Audiobooks` |

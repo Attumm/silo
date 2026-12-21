@@ -1,8 +1,20 @@
-// Silo Modern — Evolved ThemeForest SaaS Frontend (Zero-dependency ES Module)
-// Strictly respects Silo's read-only Cache architecture & container-level event delegation.
+// Silo Browser Web UI (/modern/) — Granary Amber Design System (Zero-dependency ES Module)
+// Source of truth: design/DESIGN.md §1 & §6.
+// Strictly respects Silo's zero-syscall Snapshot Cache architecture & all E2E DOM contracts.
 
 const PAGE_SIZE = 100;
 const CYCLE_POLL_MS = 10000;
+
+function detectInitialTheme() {
+  const params = new URLSearchParams(window.location.search);
+  const urlTheme = params.get('theme');
+  if (urlTheme === 'light' || urlTheme === 'dark') return urlTheme;
+  try {
+    const saved = localStorage.getItem('silo_modern_theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {}
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
 
 const state = {
   dirs: [],
@@ -16,12 +28,28 @@ const state = {
   totalItems: 0,
   openDetailUrl: '',
 
-  view: localStorage.getItem('silo_modern_view') || 'grid',
-  theme:
-    localStorage.getItem('silo_modern_theme') ||
-    (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-  apiKey: localStorage.getItem('silo_modern_apikey') || '',
-  inboxSender: localStorage.getItem('silo_modern_inbox_sender') || '',
+  view: (() => {
+    try {
+      return localStorage.getItem('silo_modern_view') || 'grid';
+    } catch {
+      return 'grid';
+    }
+  })(),
+  theme: detectInitialTheme(),
+  apiKey: (() => {
+    try {
+      return localStorage.getItem('silo_modern_apikey') || '';
+    } catch {
+      return '';
+    }
+  })(),
+  inboxSender: (() => {
+    try {
+      return localStorage.getItem('silo_modern_inbox_sender') || '';
+    } catch {
+      return '';
+    }
+  })(),
 
   // System & Cache Telemetry
   health: null,
@@ -37,7 +65,7 @@ const state = {
   expandedPaths: new Set(['']),
   expandAll: false,
 
-  // Modal & Upload state
+  // Drawer & Upload state
   activeFile: null,
   viewerMode: 'video',
   uploadTab: 'archive',
@@ -64,7 +92,8 @@ const els = {
   folderTree: $('folderTree'),
   sidebarProtocolPills: $('sidebarProtocolPills'),
 
-  // Telemetry
+  // Telemetry & Footer
+  footerConnWrap: $('footerConnWrap'),
   healthBadge: $('healthBadge'),
   backendBadge: $('backendBadge'),
   accessModeBadge: $('accessModeBadge'),
@@ -80,6 +109,7 @@ const els = {
   // Topbar & Query Engine
   searchInput: $('searchInput'),
   typeaheadToggleBtn: $('typeaheadToggleBtn'),
+  prefixModeCheck: $('prefixModeCheck'),
   excludeToggleBtn: $('excludeToggleBtn'),
   excludeActiveDot: $('excludeActiveDot'),
   excludePopover: $('excludePopover'),
@@ -110,13 +140,17 @@ const els = {
   pageIndicator: $('pageIndicator'),
   nextPageBtn: $('nextPageBtn'),
 
-  // Preview Modal
+  // Preview Drawer (<dialog id="previewModal">)
   previewModal: $('previewModal'),
+  previewSubTitle: $('previewSubTitle'),
   previewTypeBadge: $('previewTypeBadge'),
   previewCcBadge: $('previewCcBadge'),
   previewTitle: $('previewTitle'),
   previewVlcXspfBtn: $('previewVlcXspfBtn'),
   previewVlcStreamBtn: $('previewVlcStreamBtn'),
+  previewRemuxBtn: $('previewRemuxBtn'),
+  previewRemuxBtnLabel: $('previewRemuxBtnLabel'),
+  viewerModeBar: $('viewerModeBar'),
   viewerModeTabs: $('viewerModeTabs'),
   viewerRemuxTab: $('viewerRemuxTab'),
   viewerRemuxBadge: $('viewerRemuxBadge'),
@@ -188,7 +222,7 @@ function formatBytes(raw) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const val = bytes / Math.pow(1024, i);
-  return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
+  return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1).replace(/\.0$/, '')} ${units[i]}`;
 }
 
 function formatDate(modDate) {
@@ -200,21 +234,35 @@ function formatDate(modDate) {
     const asNum = Number(modDate);
     ms = Number.isFinite(asNum) ? (asNum < 1e12 ? asNum * 1000 : asNum) : Date.parse(modDate);
   }
+  if (!Number.isFinite(ms) || ms <= 86400000) return '—';
   const d = new Date(ms);
-  if (Number.isNaN(d.getTime())) return String(modDate);
-  return new Intl.DateTimeFormat(undefined, {
-    year: 'numeric',
-    month: 'short',
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('en-GB', {
     day: 'numeric',
+    month: 'short',
+    year: 'numeric',
   }).format(d);
+}
+
+function formatDuration(sec) {
+  const tot = Math.round(Number(sec || 0));
+  if (!Number.isFinite(tot) || tot <= 0) return '';
+  const h = Math.floor(tot / 3600);
+  const m = Math.floor((tot % 3600) / 60);
+  const s = String(tot % 60).padStart(2, '0');
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, '0')}:${s}`;
+  }
+  return `${m}:${s}`;
 }
 
 function classifyFile(file) {
   if (file.IsDir) return 'folder';
   const ct = (file.ContentType || '').toLowerCase();
-  if (ct.startsWith('image/')) return 'image';
-  if (ct.startsWith('video/')) return 'video';
-  if (ct.startsWith('audio/')) return 'audio';
+  const name = (file.Name || '').toLowerCase();
+  if (ct.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|avif|bmp|svg)$/.test(name)) return 'image';
+  if (ct.startsWith('video/') || /\.(mp4|mkv|webm|mov|avi|m4v)$/.test(name)) return 'video';
+  if (ct.startsWith('audio/') || /\.(mp3|flac|m4a|ogg|opus|wav|aac)$/.test(name)) return 'audio';
   if (
     ct.startsWith('text/') ||
     ct.includes('pdf') ||
@@ -224,11 +272,23 @@ function classifyFile(file) {
     ct.includes('xml') ||
     ct.includes('document') ||
     ct.includes('msword') ||
-    ct.includes('spreadsheet')
+    ct.includes('spreadsheet') ||
+    /\.(pdf|epub|cbz|cbr|mobi|md|txt|doc|docx)$/.test(name)
   ) {
     return 'document';
   }
   return 'other';
+}
+
+function kindLabelFor(kind) {
+  switch (kind) {
+    case 'folder': return 'FOLDER';
+    case 'video': return 'VIDEO';
+    case 'audio': return 'AUDIO';
+    case 'image': return 'IMAGE';
+    case 'document': return 'DOCUMENT';
+    default: return 'FILE';
+  }
 }
 
 function isTextPreviewable(file) {
@@ -268,7 +328,7 @@ function fileIconSvg(kind) {
     case 'image':
       return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
     case 'video':
-      return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>`;
+      return `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="2" y="5" width="14" height="14" rx="2.4"/><path d="M17.5 9.6l4.5-2.6v10l-4.5-2.6V9.6z"/></svg>`;
     case 'audio':
       return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
     case 'document':
@@ -283,7 +343,7 @@ function showToast(message, isError = false) {
   toast.className = `toast${isError ? ' toast-error' : ''}`;
   toast.textContent = message;
   els.toastContainer.appendChild(toast);
-  setTimeout(() => toast.remove(), 3800);
+  setTimeout(() => toast.remove(), 3500);
 }
 
 async function copyTextToClipboard(text, label = 'Copied to clipboard') {
@@ -291,12 +351,22 @@ async function copyTextToClipboard(text, label = 'Copied to clipboard') {
     await navigator.clipboard.writeText(text);
     showToast(label);
   } catch {
-    showToast('Clipboard access unavailable', true);
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast(label);
+    } catch {
+      showToast('Clipboard access unavailable', true);
+    }
+    ta.remove();
   }
 }
 
 function showPendingSyncNotice(reason) {
-  els.pendingSyncText.textContent = `${reason} Silo's in-memory Cache is strictly read-only to HTTP requests — changes appear automatically on the next background sync cycle.`;
+  els.pendingSyncText.textContent = `${reason} Silo's Snapshot cache is strictly read-only to HTTP requests — changes appear automatically on the next background sync cycle.`;
   els.pendingSyncBanner.hidden = false;
 }
 
@@ -324,7 +394,6 @@ function readStateFromUrl() {
   state.page = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
   state.openDetailUrl = params.get('open') || '';
 
-  // Ensure ancestors of deep-linked folder are expanded in sidebar tree
   expandAncestorsOf(state.dirs);
   syncControlsFromState();
 }
@@ -373,13 +442,14 @@ function syncUrlState(push = false) {
 
 function syncControlsFromState() {
   els.searchInput.value = state.filter;
-  els.searchInput.placeholder = state.typeahead
-    ? 'Prefix / typeahead match (typeahead=) Starting characters…'
-    : 'Filter files by substring (filter=) across archive…';
+  els.searchInput.placeholder = state.typeahead ? 'Prefix match…' : 'Search files';
   els.typeaheadToggleBtn.setAttribute('aria-pressed', String(state.typeahead));
+  if (els.prefixModeCheck) {
+    els.prefixModeCheck.checked = state.typeahead;
+  }
 
   els.excludeInput.value = state.exclude;
-  els.excludeActiveDot.hidden = parseExcludeTerms(state.exclude).length === 0;
+  els.excludeActiveDot.hidden = parseExcludeTerms(state.exclude).length === 0 && !state.typeahead;
 
   if ([...els.sortSelect.options].some((o) => o.value === state.orderby)) {
     els.sortSelect.value = state.orderby;
@@ -404,15 +474,21 @@ function expandAncestorsOf(dirs) {
 // Theme, View Mode & API Key Helpers
 // ============================================================================
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
   state.theme = theme;
   document.documentElement.setAttribute('data-theme', theme);
-  localStorage.setItem('silo_modern_theme', theme);
+  if (persist) {
+    try {
+      localStorage.setItem('silo_modern_theme', theme);
+    } catch {}
+  }
 }
 
 function applyView(view) {
   state.view = view;
-  localStorage.setItem('silo_modern_view', view);
+  try {
+    localStorage.setItem('silo_modern_view', view);
+  } catch {}
   els.gridViewBtn.classList.toggle('active', view === 'grid');
   els.tableViewBtn.classList.toggle('active', view === 'table');
   renderFiles();
@@ -444,7 +520,6 @@ function updateCycleDisplay(cycleVal) {
   state.lastCycle = str;
   const shortCycle = str.length > 6 ? `#${str.slice(-6)}` : `#${str}`;
   els.healthCycle.textContent = `Cycle ${shortCycle}`;
-  els.healthCycle.title = `Last Cache Sync Epoch: ${str}`;
   els.topCycleText.textContent = `Sync ${shortCycle}`;
 }
 
@@ -459,29 +534,29 @@ async function fetchHealth() {
     state.remux = Boolean(data.remux);
     state.backend = String(data.backend || 'local');
 
-    els.healthBadge.textContent = data.status === 'ok' ? 'Online' : String(data.status);
-    els.healthBadge.className = `status-pill ${data.status === 'ok' ? 'status-ok' : 'status-error'}`;
+    const ok = data.status === 'ok';
+    els.healthBadge.textContent = ok ? 'Connected' : 'Disconnected';
+    els.footerConnWrap?.classList.toggle('is-offline', !ok);
 
-    const backendLabel = state.backend === 's3' ? 'S3 + Cache Layers' : 'Local FS';
+    const backendLabel = state.backend === 's3' ? 'S3 Cache' : 'Local FS';
     els.backendBadge.textContent = backendLabel;
     els.topBackendText.textContent = backendLabel;
 
-    els.accessModeBadge.textContent = state.readonly ? 'Read-Only' : 'Read/Write';
-    els.accessModeBadge.classList.toggle('is-readonly', state.readonly);
+    // Read-only badge in sidebar footer when -readonly
+    els.accessModeBadge.textContent = 'Read-only';
+    els.accessModeBadge.hidden = !state.readonly;
 
     els.inboxBadge.hidden = !state.inbox;
-    const dlnaEl = document.getElementById('dlnaBadge');
+    const dlnaEl = $('dlnaBadge');
     if (dlnaEl) dlnaEl.hidden = !data.dlna;
-
     els.remuxBadge.textContent = state.remux ? 'FFmpeg Remux' : 'FFmpeg Off';
-    els.remuxBadge.className = `sys-badge ${state.remux ? 'sys-badge-remux-on' : 'sys-badge-muted'}`;
 
     els.healthItems.textContent = Number(data.items ?? 0).toLocaleString();
     if (data.lastCycle !== undefined) {
       updateCycleDisplay(data.lastCycle);
     }
 
-    // Update Upload CTA & Remux Viewer Tab state
+    // Upload / Inbox CTA rule (§6): hidden when uploads and inbox are both disabled (-readonly && !inbox)
     els.uploadCtaWrap.hidden = !canIngestAny();
     if (state.readonly && state.inbox) {
       els.openUploadBtnLabel.textContent = 'Drop to Inbox';
@@ -492,8 +567,8 @@ async function fetchHealth() {
     els.previewDeleteBtn.hidden = state.readonly || !state.activeFile?.ContentURL;
     syncRemuxTabStatus();
   } catch {
-    els.healthBadge.textContent = 'Offline';
-    els.healthBadge.className = 'status-pill status-error';
+    els.healthBadge.textContent = 'Disconnected';
+    els.footerConnWrap?.classList.add('is-offline');
   }
 }
 
@@ -505,24 +580,24 @@ async function pollCyclePassively() {
     const cycleStr = String(raw ?? '');
 
     els.syncPulseDot.classList.add('pulse');
-    setTimeout(() => els.syncPulseDot.classList.remove('pulse'), 450);
+    setTimeout(() => els.syncPulseDot.classList.remove('pulse'), 400);
 
     const prev = state.lastCycle;
     if (cycleStr && prev !== null && cycleStr !== prev) {
       updateCycleDisplay(cycleStr);
       els.pendingSyncBanner.hidden = true;
       await Promise.all([fetchHealth(), fetchTree(), fetchFiles()]);
-      showToast('Background sync cycle completed — view refreshed');
+      showToast('Snapshot sync cycle updated');
     } else if (cycleStr && prev === null) {
       updateCycleDisplay(cycleStr);
     }
   } catch {
-    // Passive background poll ignores transient network blips silently
+    // Passive poll ignores transient blips
   }
 }
 
 // ============================================================================
-// Collapsible Nested Directory Tree (GET /list/group/)
+// Collapsible Nested Folders Tree (GET /list/group/)
 // ============================================================================
 
 async function fetchTree() {
@@ -533,8 +608,20 @@ async function fetchTree() {
     renderFolderTree();
     updateSidebarCountsFromTree();
   } catch {
-    els.folderTree.innerHTML = `<div class="folder-empty">Unable to load directory tree</div>`;
+    els.folderTree.innerHTML = `<div class="folder-empty">Unable to load folders</div>`;
   }
+}
+
+function countDirectItemsInDirNode(node) {
+  if (!node || !Array.isArray(node.Grouped)) return 0;
+  return node.Grouped.length;
+}
+
+function getFolderItemCountByPath(segs) {
+  if (!state.treeRoot) return null;
+  const node = findSubtreeNode(state.treeRoot, segs);
+  if (!node || !Array.isArray(node.Grouped)) return null;
+  return node.Grouped.length;
 }
 
 function renderFolderTree() {
@@ -548,19 +635,8 @@ function renderFolderTree() {
     a.Name.localeCompare(b.Name, undefined, { sensitivity: 'base' })
   );
 
-  const rootRow = `
-    <div class="tree-node">
-      <div class="tree-row${activeKey === '' ? ' active' : ''}">
-        <span class="tree-toggle-spacer"></span>
-        <button type="button" class="tree-select" data-tree-path="">
-          <span class="tree-folder-icon">${fileIconSvg('folder')}</span>
-          <span class="tree-name">Root (/)</span>
-        </button>
-      </div>
-    </div>`;
-
   if (rootDirs.length === 0) {
-    els.folderTree.innerHTML = `${rootRow}<div class="folder-empty">No subdirectories</div>`;
+    els.folderTree.innerHTML = `<div class="folder-empty">No subfolders</div>`;
     return;
   }
 
@@ -575,7 +651,7 @@ function renderFolderTree() {
         const hasChildren = childDirs.length > 0;
         const isExpanded = state.expandAll || state.expandedPaths.has(pathKey);
         const isActive = pathKey === activeKey;
-        const directCount = (node.Grouped || []).length;
+        const directCount = countDirectItemsInDirNode(node);
 
         const toggleBtn = hasChildren
           ? `<button type="button" class="tree-toggle${isExpanded ? ' expanded' : ''}" data-tree-toggle="${escapeHtml(pathKey)}" aria-label="Toggle ${escapeHtml(node.Name)}">
@@ -594,7 +670,7 @@ function renderFolderTree() {
               <button type="button" class="tree-select" data-tree-path="${escapeHtml(pathKey)}" title="/${escapeHtml(segs.join('/'))}">
                 <span class="tree-folder-icon">${fileIconSvg('folder')}</span>
                 <span class="tree-name">${escapeHtml(node.Name)}</span>
-                <span class="tree-count">${directCount}</span>
+                ${directCount > 0 ? `<span class="tree-count">${directCount}</span>` : ''}
               </button>
             </div>
             ${childrenHtml}
@@ -602,7 +678,7 @@ function renderFolderTree() {
       })
       .join('');
 
-  els.folderTree.innerHTML = `${rootRow}${renderBranch(rootDirs)}`;
+  els.folderTree.innerHTML = renderBranch(rootDirs);
 }
 
 function findSubtreeNode(root, targetDirs) {
@@ -714,9 +790,9 @@ async function fetchFiles() {
     els.paginationBar.hidden = true;
     els.fileContainer.innerHTML = `
       <div class="state-card">
-        <h3>Unable to query Silo Cache</h3>
+        <h3>Unable to query Silo Snapshot</h3>
         <p>${escapeHtml(err.message)}</p>
-        <button type="button" class="btn btn-secondary" data-retry-fetch>Try Again</button>
+        <button type="button" class="btn btn-outline" data-retry-fetch>Try Again</button>
       </div>`;
   }
 }
@@ -731,17 +807,43 @@ function updateWorkspaceMetrics() {
   updateSidebarCountsFromTree();
 }
 
+function typeFilterLabel(type) {
+  switch (type) {
+    case 'video': return 'Videos';
+    case 'audio': return 'Audio';
+    case 'image': return 'Images';
+    case 'document': return 'Documents';
+    default: return 'All Items';
+  }
+}
+
 function renderBreadcrumbs() {
-  const crumbs = [
-    `<button type="button" class="crumb-btn${state.dirs.length === 0 ? ' current' : ''}" data-crumb="-1">Root</button>`,
-  ];
-  state.dirs.forEach((seg, idx) => {
-    const isLast = idx === state.dirs.length - 1;
-    crumbs.push(`<span class="crumb-sep">/</span>`);
+  const crumbs = [];
+  const hasDirs = state.dirs.length > 0;
+  const hasTypeFilter = state.type !== 'all';
+
+  crumbs.push(
+    `<button type="button" class="crumb-btn${!hasDirs && !hasTypeFilter ? '' : ''}" data-crumb="-1">Media</button>`
+  );
+
+  if (!hasDirs) {
+    crumbs.push(`<span class="crumb-sep">›</span>`);
     crumbs.push(
-      `<button type="button" class="crumb-btn${isLast ? ' current' : ''}" data-crumb="${idx}">${escapeHtml(seg)}</button>`
+      `<span class="crumb-btn current">${escapeHtml(typeFilterLabel(state.type))}</span>`
     );
-  });
+  } else {
+    state.dirs.forEach((seg, idx) => {
+      const isLast = idx === state.dirs.length - 1 && !hasTypeFilter;
+      crumbs.push(`<span class="crumb-sep">›</span>`);
+      crumbs.push(
+        `<button type="button" class="crumb-btn${isLast ? ' current' : ''}" data-crumb="${idx}">${escapeHtml(seg)}</button>`
+      );
+    });
+    if (hasTypeFilter) {
+      crumbs.push(`<span class="crumb-sep">›</span>`);
+      crumbs.push(`<span class="crumb-btn current">${escapeHtml(typeFilterLabel(state.type))}</span>`);
+    }
+  }
   els.breadcrumbs.innerHTML = crumbs.join('');
 }
 
@@ -750,13 +852,13 @@ function renderActiveFilterPills() {
   if (state.filter.trim()) {
     pills.push(`
       <span class="filter-pill">
-        <span>${state.typeahead ? 'typeahead' : 'filter'}: <strong>${escapeHtml(state.filter.trim())}</strong></span>
+        <span>${state.typeahead ? 'prefix' : 'search'}: <strong>${escapeHtml(state.filter.trim())}</strong></span>
         <button type="button" data-clear-filter="filter" aria-label="Clear search filter">✕</button>
       </span>`);
   } else if (state.typeahead) {
     pills.push(`
       <span class="filter-pill">
-        <span>Prefix mode active</span>
+        <span>Prefix match active</span>
         <button type="button" data-clear-filter="typeahead" aria-label="Disable prefix mode">✕</button>
       </span>`);
   }
@@ -767,13 +869,6 @@ function renderActiveFilterPills() {
         <button type="button" data-clear-filter="exclude:${escapeHtml(ex)}" aria-label="Remove exclude ${escapeHtml(ex)}">✕</button>
       </span>`);
   }
-  if (state.type !== 'all') {
-    pills.push(`
-      <span class="filter-pill">
-        <span>type: <strong>${escapeHtml(state.type)}</strong></span>
-        <button type="button" data-clear-filter="type" aria-label="Reset media type">✕</button>
-      </span>`);
-  }
 
   if (pills.length === 0) {
     els.activeFiltersBar.hidden = true;
@@ -781,9 +876,7 @@ function renderActiveFilterPills() {
     return;
   }
 
-  pills.push(
-    `<button type="button" class="section-mini-btn" data-clear-filter="all">Clear all filters</button>`
-  );
+  pills.push(`<button type="button" class="section-mini-btn" data-clear-filter="all">Clear filters</button>`);
   els.activeFiltersBar.innerHTML = pills.join('');
   els.activeFiltersBar.hidden = false;
 }
@@ -800,7 +893,7 @@ function renderPagination() {
   const startIdx = (state.page - 1) * state.pageSize + 1;
   const endIdx = Math.min(total, startIdx + state.files.length - 1);
 
-  els.paginationMeta.textContent = `Showing ${startIdx.toLocaleString()}–${endIdx.toLocaleString()} of ${total.toLocaleString()} items (Page-Size: ${state.pageSize})`;
+  els.paginationMeta.textContent = `Showing ${startIdx.toLocaleString()}–${endIdx.toLocaleString()} of ${total.toLocaleString()}`;
   els.pageIndicator.textContent = `Page ${state.page} of ${totalPages}`;
   els.prevPageBtn.disabled = state.page <= 1;
   els.nextPageBtn.disabled = state.page >= totalPages;
@@ -808,8 +901,43 @@ function renderPagination() {
 }
 
 // ============================================================================
-// File Grid & Table Rendering (with Shadow Metadata & CC Badges)
+// Card & Table ShadowMeta Chip Builder
 // ============================================================================
+
+function primaryShadowChipFor(file, kind) {
+  if (file.IsDir) {
+    const segs = [...(file.Directories || []), file.Name];
+    const cnt = getFolderItemCountByPath(segs);
+    if (cnt !== null) {
+      return `${cnt} ${cnt === 1 ? 'item' : 'items'}`;
+    }
+    return 'Folder';
+  }
+  const meta = file.Meta;
+  const parts = [];
+  if (meta) {
+    if (meta.Width && meta.Height) {
+      parts.push(`${meta.Width}×${meta.Height}`);
+    }
+    if (meta.DurationSec) {
+      const dur = formatDuration(meta.DurationSec);
+      if (dur) parts.push(dur);
+    }
+    if (meta.VideoCodec) {
+      parts.push(meta.VideoCodec.toUpperCase());
+    } else if (meta.AudioCodec && kind === 'audio') {
+      parts.push(meta.AudioCodec.toUpperCase());
+    }
+    if (parts.length === 0 && Array.isArray(meta.Tags) && meta.Tags.length > 0) {
+      return String(meta.Tags[0]);
+    }
+  }
+  if (parts.length > 0) {
+    return parts.slice(0, 3).join(' · ');
+  }
+  const extMatch = /\.([a-z0-9]{2,5})$/i.exec(file.Name || '');
+  return extMatch ? extMatch[1].toUpperCase() : kindLabelFor(kind);
+}
 
 function relativeSubpathLabel(file) {
   const itemDirs = Array.isArray(file.Directories) ? file.Directories : [];
@@ -819,14 +947,12 @@ function relativeSubpathLabel(file) {
   return rel.length ? `${rel.join('/')}/` : '';
 }
 
-function renderTagsHtml(tags, max = 3) {
-  if (!Array.isArray(tags) || tags.length === 0) return '';
-  const shown = tags
-    .slice(0, max)
-    .map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`)
-    .join('');
-  const extra = tags.length > max ? `<span class="tag-pill">+${tags.length - max}</span>` : '';
-  return `<div class="meta-tags">${shown}${extra}</div>`;
+function isFileSelected(file) {
+  if (!state.activeFile) return false;
+  if (file.DetailURL && state.activeFile.DetailURL) {
+    return file.DetailURL === state.activeFile.DetailURL;
+  }
+  return file.Name === state.activeFile.Name && JSON.stringify(file.Directories) === JSON.stringify(state.activeFile.Directories);
 }
 
 function renderFiles() {
@@ -839,20 +965,18 @@ function renderFiles() {
     els.fileContainer.innerHTML = `
       <div class="state-card">
         <div class="state-icon">${fileIconSvg('folder')}</div>
-        <h3>${isFiltered ? 'No matching items in Cache' : 'This directory is empty'}</h3>
+        <h3>${isFiltered ? 'No matching files' : 'This folder is empty'}</h3>
         <p>${
           isFiltered
-            ? 'Adjust your substring/prefix query, exclusions, or media type filter.'
+            ? 'Adjust your search query, exclusions, or Media Library filter.'
             : canIngestAny()
-              ? 'Drag and drop files into the workspace or open Upload / Inbox.'
-              : 'No indexed items exist in this path.'
+              ? 'Drag and drop files here or click Upload / Inbox in the sidebar.'
+              : 'No indexed files exist in this folder.'
         }</p>
         ${
           isFiltered
-            ? `<button type="button" class="btn btn-secondary" data-clear-all>Clear Filters</button>`
-            : canIngestAny()
-              ? `<button type="button" class="btn btn-primary" data-open-upload>Upload / Inbox</button>`
-              : ''
+            ? `<button type="button" class="btn btn-outline" data-clear-all>Clear Filters</button>`
+            : ''
         }
       </div>`;
     return;
@@ -869,33 +993,38 @@ function renderGridView() {
   const cards = state.files.map((file, idx) => {
     const kind = classifyFile(file);
     const isImg = kind === 'image' && file.ContentURL;
-    const thumb = isImg
-      ? `<img src="${escapeHtml(file.ContentURL)}" alt="${escapeHtml(file.Name)}" loading="lazy" />`
+    const hasCover = Boolean(file.CoverArtURL) && (kind === 'video' || kind === 'audio');
+    const thumbUrl = isImg ? file.ContentURL : hasCover ? file.CoverArtURL : '';
+
+    // Never leak .cover.jpg filename in DOM text/attributes — use /rest/getCoverArt or ContentURL only if safe!
+    const safeThumbUrl = thumbUrl && !thumbUrl.includes('.cover.jpg') ? thumbUrl : isImg ? file.ContentURL : '';
+
+    const thumbHtml = safeThumbUrl
+      ? `<img src="${escapeHtml(safeThumbUrl)}" alt="" loading="lazy" />
+         <span class="card-thumb-badge">${kindLabelFor(kind)}</span>`
       : `<div class="card-icon-wrap type-${kind}">${fileIconSvg(kind)}</div>`;
 
     const hasSub = Boolean(file.SubtitleURL);
-    const subpath = relativeSubpathLabel(file);
+    const selected = isFileSelected(file);
     const meta = file.Meta || null;
-    const displayTitle = meta?.Title ? meta.Title : file.Name;
+    const displayName = meta?.Title ? meta.Title : file.Name;
+    const dateStr = formatDate(file.ModDate);
+    const metaLine = file.IsDir
+      ? (dateStr !== '—' ? dateStr : 'Folder')
+      : `${formatBytes(file.SizeBytes)}${dateStr !== '—' ? ` · ${dateStr}` : ''}`;
+    const chip = primaryShadowChipFor(file, kind);
 
     return `
-      <article class="file-card" data-idx="${idx}" tabindex="0">
-        <div class="card-thumb">
-          ${thumb}
-          ${hasSub ? `<span class="card-cc-badge" title="Auto-paired subtitle track (${escapeHtml(file.SubtitleURL)})">CC · Subtitles</span>` : ''}
-          <span class="card-badge type-${kind}">${kind}</span>
-          ${subpath ? `<span class="card-subpath" title="${escapeHtml(subpath)}">${escapeHtml(subpath)}</span>` : ''}
+      <article class="file-card${selected ? ' is-selected' : ''}" data-idx="${idx}" tabindex="0">
+        <div class="card-thumb${safeThumbUrl ? ' has-photo-thumb' : ''}">
+          ${thumbHtml}
+          ${hasSub ? `<span class="card-cc-badge" title="Auto-paired WebVTT subtitles">CC</span>` : ''}
         </div>
         <div class="card-body">
-          <div class="card-name" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</div>
-          ${meta?.Title ? `<div class="card-filename-sub" title="${escapeHtml(file.Name)}">${escapeHtml(file.Name)}</div>` : ''}
-          ${meta?.Description ? `<div class="card-desc">${escapeHtml(meta.Description)}</div>` : ''}
-          ${meta?.Tags?.length ? renderTagsHtml(meta.Tags, 3) : ''}
-          ${meta?.SHA256 ? `<span class="sha-chip" title="SHA-256: ${escapeHtml(meta.SHA256)}">sha256:${escapeHtml(meta.SHA256.slice(0, 12))}…</span>` : ''}
-          <div class="card-meta">
-            <span>${file.IsDir ? 'Folder' : formatBytes(file.SizeBytes)}</span>
-            <span>${formatDate(file.ModDate)}</span>
-          </div>
+          ${!safeThumbUrl ? `<div class="card-type-label">${kindLabelFor(kind)}</div>` : ''}
+          <div class="card-name" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</div>
+          <div class="card-meta-line">${escapeHtml(metaLine)}</div>
+          ${chip ? `<div class="card-chip-row"><span class="meta-chip">${escapeHtml(chip)}</span></div>` : ''}
         </div>
       </article>`;
   });
@@ -912,51 +1041,30 @@ function renderTableView() {
       : `<div class="table-thumb type-${kind}">${fileIconSvg(kind)}</div>`;
 
     const meta = file.Meta || null;
-    const displayTitle = meta?.Title ? meta.Title : file.Name;
+    const displayName = meta?.Title ? meta.Title : file.Name;
     const subpath = relativeSubpathLabel(file);
     const hasSub = Boolean(file.SubtitleURL);
+    const chip = primaryShadowChipFor(file, kind);
+    const selected = isFileSelected(file);
 
     return `
-      <tr data-idx="${idx}" tabindex="0">
+      <tr class="${selected ? 'is-selected' : ''}" data-idx="${idx}" tabindex="0">
         <td>
           <div class="table-name-cell">
             ${thumb}
             <div class="table-title-stack">
               <div class="table-title-row">
-                <span class="table-filename" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</span>
+                <span class="table-filename" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
                 ${hasSub ? `<span class="cc-pill" title="Auto-paired WebVTT subtitles">CC</span>` : ''}
               </div>
-              <div class="table-subline">
-                ${meta?.Title ? `<code>${escapeHtml(file.Name)}</code>` : ''}
-                ${subpath ? `<code>${escapeHtml(subpath)}</code>` : ''}
-                ${meta?.Description ? `<span>${escapeHtml(meta.Description.slice(0, 70))}${meta.Description.length > 70 ? '…' : ''}</span>` : ''}
-                ${meta?.SHA256 ? `<span class="sha-chip" title="SHA-256: ${escapeHtml(meta.SHA256)}">${escapeHtml(meta.SHA256.slice(0, 10))}…</span>` : ''}
-              </div>
-              ${meta?.Tags?.length ? renderTagsHtml(meta.Tags, 4) : ''}
+              ${subpath ? `<span class="table-subpath">${escapeHtml(subpath)}</span>` : ''}
             </div>
           </div>
         </td>
-        <td><span class="type-pill type-${kind}">${kind}</span></td>
-        <td class="table-num">${file.IsDir ? '—' : formatBytes(file.SizeBytes)}</td>
-        <td class="table-num">${formatDate(file.ModDate)}</td>
-        <td>
-          <div class="table-actions">
-            ${
-              !file.IsDir && file.VlcURL
-                ? `<a class="icon-btn icon-btn-sm" href="${escapeHtml(file.VlcURL)}" title="Open in VLC (.xspf)" data-stop-row>
-                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                   </a>`
-                : ''
-            }
-            ${
-              !file.IsDir && file.ContentURL
-                ? `<a class="icon-btn icon-btn-sm" href="${escapeHtml(file.ContentURL)}" download title="Download raw file" data-stop-row>
-                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                   </a>`
-                : ''
-            }
-          </div>
-        </td>
+        <td class="table-kind">${escapeHtml(kind === 'other' ? 'File' : kind)}</td>
+        <td class="table-num">${file.IsDir ? '—' : escapeHtml(formatBytes(file.SizeBytes))}</td>
+        <td class="table-num">${escapeHtml(formatDate(file.ModDate))}</td>
+        <td>${chip ? `<span class="meta-chip">${escapeHtml(chip)}</span>` : '—'}</td>
       </tr>`;
   });
 
@@ -965,11 +1073,11 @@ function renderTableView() {
       <table class="file-table">
         <thead>
           <tr>
-            <th>Name &amp; Metadata</th>
-            <th>Type</th>
+            <th>Name</th>
+            <th>Kind</th>
             <th>Size</th>
             <th>Modified</th>
-            <th style="text-align:right">Quick Actions</th>
+            <th>Meta</th>
           </tr>
         </thead>
         <tbody>${rows.join('')}</tbody>
@@ -978,7 +1086,7 @@ function renderTableView() {
 }
 
 // ============================================================================
-// Navigation & Rich Media Preview Modal
+// Navigation & Right Preview / Player Drawer (<dialog id="previewModal">)
 // ============================================================================
 
 function navigateToDirs(nextDirs, pushHistory = true) {
@@ -1012,16 +1120,22 @@ function defaultViewerModeFor(file) {
     return 'video';
   }
   if (isTextPreviewable(file)) return 'text';
-  return 'video';
+  return 'doc';
 }
 
 function syncRemuxTabStatus() {
   els.viewerRemuxTab.disabled = !state.remux;
   els.viewerRemuxBadge.classList.toggle('live', state.remux);
-  els.viewerRemuxBadge.textContent = state.remux ? 'Live FFmpeg' : 'Off';
-  els.viewerRemuxTab.title = state.remux
-    ? 'Live container remuxing to fragmented MP4 via FFmpeg (/remux/)'
-    : 'FFmpeg remuxing is disabled (start server with -remux=true and ffmpeg installed)';
+  els.viewerRemuxBadge.textContent = state.remux ? 'Live' : 'Off';
+
+  const file = state.activeFile;
+  const kind = file ? classifyFile(file) : '';
+  if (els.previewRemuxBtn) {
+    els.previewRemuxBtn.hidden = !(state.remux && kind === 'video');
+    if (els.previewRemuxBtnLabel) {
+      els.previewRemuxBtnLabel.textContent = state.viewerMode === 'remux' ? 'Direct Stream' : 'Remux MP4';
+    }
+  }
 }
 
 function renderPreviewStage(mode) {
@@ -1038,6 +1152,7 @@ function renderPreviewStage(mode) {
     btn.classList.toggle('active', btn.dataset.viewerMode === mode);
     btn.setAttribute('aria-selected', String(btn.dataset.viewerMode === mode));
   });
+  syncRemuxTabStatus();
 
   const contentUrl = file.ContentURL;
   const ctLower = (file.ContentType || '').toLowerCase();
@@ -1049,15 +1164,11 @@ function renderPreviewStage(mode) {
     ? `<track kind="subtitles" label="Subtitles" src="${escapeHtml(file.SubtitleURL)}" default>`
     : '';
 
+  els.previewStage.classList.remove('is-doc-stage', 'is-audio-stage');
+
   if (mode === 'video' || mode === 'remux') {
     const src = mode === 'remux' ? remuxUrl : withTypeOverride('video', 'video/');
-    const caption =
-      mode === 'remux'
-        ? `Streaming fragmented MP4 via live FFmpeg remux (${remuxUrl})`
-        : `HTTP Range stream (${src})`;
-    els.previewStage.innerHTML = `
-      <video controls autoplay playsinline src="${escapeHtml(src)}">${trackTag}</video>
-      <div class="preview-stage-caption">${escapeHtml(caption)}</div>`;
+    els.previewStage.innerHTML = `<video controls autoplay playsinline src="${escapeHtml(src)}">${trackTag}</video>`;
     return;
   }
 
@@ -1069,16 +1180,17 @@ function renderPreviewStage(mode) {
 
   if (mode === 'audio') {
     const src = withTypeOverride('audio', 'audio/');
+    els.previewStage.classList.add('is-audio-stage');
     els.previewStage.innerHTML = `
-      <div class="card-icon-wrap type-audio" style="margin-bottom:1rem;">${fileIconSvg('audio')}</div>
-      <audio controls autoplay src="${escapeHtml(src)}"></audio>
-      <div class="preview-stage-caption">${escapeHtml(file.Name)}</div>`;
+      <div class="card-icon-wrap type-audio" style="margin-bottom:12px;">${fileIconSvg('audio')}</div>
+      <audio controls autoplay src="${escapeHtml(src)}"></audio>`;
     return;
   }
 
   if (mode === 'text') {
+    els.previewStage.classList.add('is-doc-stage');
     const src = withTypeOverride('text', 'text/');
-    els.previewStage.innerHTML = `<pre class="preview-text">Loading first 64 KB via HTTP Range…</pre>`;
+    els.previewStage.innerHTML = `<pre class="preview-text">Loading preview…</pre>`;
     const controller = new AbortController();
     state.textAbortController = controller;
     fetch(src, {
@@ -1093,9 +1205,24 @@ function renderPreviewStage(mode) {
       })
       .catch((err) => {
         if (err.name === 'AbortError') return;
-        els.previewStage.innerHTML = `<div class="preview-fallback">Unable to load text preview (${escapeHtml(err.message)}).</div>`;
+        els.previewStage.innerHTML = `<div class="card-icon-wrap type-document">${fileIconSvg('document')}</div>`;
       });
+    return;
   }
+
+  // Fallback document / archive icon preview
+  const kind = classifyFile(file);
+  els.previewStage.classList.add('is-doc-stage');
+  els.previewStage.innerHTML = `<div class="card-icon-wrap type-${kind}">${fileIconSvg(kind)}</div>`;
+}
+
+function renderTagsHtml(tags, max = 12) {
+  if (!Array.isArray(tags) || tags.length === 0) return '';
+  const shown = tags
+    .slice(0, max)
+    .map((t) => `<span class="tag-pill">${escapeHtml(t)}</span>`)
+    .join('');
+  return `<div class="meta-tags">${shown}</div>`;
 }
 
 function renderShadowMetaSidebar(file) {
@@ -1113,39 +1240,33 @@ function renderShadowMetaSidebar(file) {
   }
 
   const parts = [];
-  if (meta.Title) {
-    parts.push(`<div class="shadow-title">${escapeHtml(meta.Title)}</div>`);
+  const techChips = [];
+  if (meta.Width && meta.Height) techChips.push(`${meta.Width}×${meta.Height}`);
+  if (meta.VideoCodec) techChips.push(meta.VideoCodec.toUpperCase());
+  if (meta.AudioCodec) techChips.push(meta.AudioCodec.toUpperCase());
+  if (meta.DurationSec) {
+    const dur = formatDuration(meta.DurationSec);
+    if (dur) techChips.push(dur);
+  }
+  if (file.SizeBytes) techChips.push(formatBytes(file.SizeBytes));
+  if (meta.BitrateKbps) techChips.push(`${meta.BitrateKbps} kbps`);
+  if (meta.Artist) techChips.push(meta.Artist);
+  if (meta.Album) techChips.push(meta.Album);
+  if (meta.Year) techChips.push(`${meta.Year}`);
+
+  if (techChips.length > 0) {
+    parts.push(renderTagsHtml(techChips, 12));
   }
   if (meta.Description) {
     parts.push(`<p class="shadow-desc">${escapeHtml(meta.Description)}</p>`);
   }
-  const techChips = [];
-  if (meta.Artist) techChips.push(`Artist: ${meta.Artist}`);
-  if (meta.Album) techChips.push(`Album: ${meta.Album}`);
-  if (meta.Track) techChips.push(`Track ${meta.Disc ? `${meta.Disc}-` : ''}${meta.Track}`);
-  if (meta.Year) techChips.push(`${meta.Year}`);
-  if (meta.Genre) techChips.push(meta.Genre);
-  if (meta.DurationSec) {
-    const tot = Math.round(meta.DurationSec);
-    const mm = Math.floor(tot / 60);
-    const ss = String(tot % 60).padStart(2, '0');
-    techChips.push(`${mm}:${ss}`);
-  }
-  if (meta.Width && meta.Height) techChips.push(`${meta.Width}×${meta.Height}`);
-  if (meta.VideoCodec) techChips.push(meta.VideoCodec.toUpperCase());
-  if (meta.AudioCodec) techChips.push(meta.AudioCodec.toUpperCase());
-  if (meta.BitrateKbps) techChips.push(`${meta.BitrateKbps} kbps`);
-  if (meta.DLNAProfile) techChips.push(meta.DLNAProfile);
-  if (techChips.length > 0) {
-    parts.push(renderTagsHtml(techChips, 20));
-  }
   if (Array.isArray(meta.Tags) && meta.Tags.length > 0) {
-    parts.push(renderTagsHtml(meta.Tags, 20));
+    parts.push(renderTagsHtml(meta.Tags, 10));
   }
   if (meta.SHA256) {
     parts.push(`
       <div class="shadow-hash-box">
-        <span class="shadow-hash-label">SHA-256 Digest (click to copy)</span>
+        <span class="shadow-hash-label">SHA-256</span>
         <code class="shadow-hash-val" data-copy-text="${escapeHtml(meta.SHA256)}" title="Click to copy SHA-256">${escapeHtml(meta.SHA256)}</code>
       </div>`);
   }
@@ -1161,13 +1282,15 @@ function openPreviewModal(file, pushUrl = false) {
 
   const kind = classifyFile(file);
   els.previewTitle.textContent = file.Meta?.Title || file.Name;
+  if (els.previewSubTitle) {
+    els.previewSubTitle.textContent = file.Name;
+  }
   els.previewTypeBadge.textContent = kind;
   els.previewTypeBadge.className = `type-pill type-${kind}`;
 
   const hasSub = Boolean(file.SubtitleURL);
   els.previewCcBadge.hidden = !hasSub;
 
-  // First-class VLC header controls
   const origin = window.location.origin;
   els.previewVlcXspfBtn.href = file.VlcURL || '#';
   els.previewVlcStreamBtn.href = file.ContentURL ? `vlc://${origin}${file.ContentURL}` : '#';
@@ -1178,23 +1301,38 @@ function openPreviewModal(file, pushUrl = false) {
 
   const fullPath =
     Array.isArray(file.Directories) && file.Directories.length > 0
-      ? `/${file.Directories.join('/')}/${file.Name}`
-      : `/${file.Name}`;
+      ? `${file.Directories.join('/')}/${file.Name}`
+      : file.Name;
 
-  els.previewMeta.innerHTML = `
-    <div><dt>Filename</dt><dd><code>${escapeHtml(file.Name)}</code></dd></div>
-    <div><dt>Archive Path</dt><dd><code>${escapeHtml(fullPath)}</code></dd></div>
-    <div><dt>Size</dt><dd>${formatBytes(file.SizeBytes)} (${parseBytes(file.SizeBytes).toLocaleString()} B)</dd></div>
-    <div><dt>Modified</dt><dd>${formatDate(file.ModDate)}</dd></div>
-    <div><dt>Content-Type</dt><dd><code>${escapeHtml(file.ContentType || 'application/octet-stream')}</code></dd></div>
-    ${hasSub ? `<div><dt>Paired Subtitles</dt><dd><a class="text-accent" href="${escapeHtml(file.SubtitleURL)}" target="_blank" rel="noopener"><code>${escapeHtml(file.SubtitleURL)}</code></a></dd></div>` : ''}`;
+  const rows = [
+    `<div><dt>Path</dt><dd>${escapeHtml(fullPath)}</dd></div>`,
+    `<div><dt>Modified</dt><dd>${escapeHtml(formatDate(file.ModDate))}</dd></div>`,
+  ];
+  if (file.Meta?.VideoCodec) {
+    rows.push(`<div><dt>Codec</dt><dd>${escapeHtml(file.Meta.VideoCodec.toUpperCase())}</dd></div>`);
+  }
+  if (file.Meta?.AudioCodec) {
+    rows.push(`<div><dt>Audio</dt><dd>${escapeHtml(file.Meta.AudioCodec.toUpperCase())}</dd></div>`);
+  }
+  rows.push(`<div><dt>Size</dt><dd>${escapeHtml(formatBytes(file.SizeBytes))}</dd></div>`);
+  if (hasSub) {
+    rows.push(`<div><dt>Subtitles</dt><dd><a class="text-primary-link" href="${escapeHtml(file.SubtitleURL)}" target="_blank" rel="noopener">WebVTT</a></dd></div>`);
+  }
+  els.previewMeta.innerHTML = rows.join('');
 
   renderShadowMetaSidebar(file);
-  syncRemuxTabStatus();
   renderPreviewStage(defaultViewerModeFor(file));
 
+  // Open inline drawer via non-modal .show() so #previewModal[open] E2E selector works while keeping sidebar & grid interactive!
   if (!els.previewModal.open) {
-    els.previewModal.showModal();
+    els.previewModal.show();
+  }
+  renderFiles();
+}
+
+function closePreviewDrawer() {
+  if (els.previewModal.open) {
+    els.previewModal.close();
   }
 }
 
@@ -1216,7 +1354,7 @@ async function resolveDeepLinkedOpenFile() {
       openPreviewModal(item, false);
     }
   } catch {
-    showToast('Deep-linked item was not found in Cache', true);
+    showToast('Deep-linked item was not found in Snapshot', true);
     state.openDetailUrl = '';
     syncUrlState(false);
   }
@@ -1235,21 +1373,21 @@ async function deleteActiveFile() {
   try {
     const res = await fetch(file.ContentURL, { method: 'DELETE', headers });
     if (res.status === 401) {
-      showToast('Unauthorized (401): configure a valid X-API-Key in the top bar', true);
+      showToast('Unauthorized (401): configure X-API-Key in settings', true);
       return;
     }
     if (!res.ok && res.status !== 204) throw new Error(`HTTP ${res.status}`);
 
-    els.previewModal.close();
-    showToast(`Deleted "${file.Name}" from storage`);
-    showPendingSyncNotice(`Deleted "${file.Name}" from storage.`);
+    closePreviewDrawer();
+    showToast(`Deleted "${file.Name}"`);
+    showPendingSyncNotice(`Deleted "${file.Name}".`);
   } catch (err) {
     showToast(`Delete failed: ${err.message}`, true);
   }
 }
 
 // ============================================================================
-// "Connect & Expose" Protocol Hub Modal
+// "Connect" Protocol Hub Modal
 // ============================================================================
 
 function openProtocolsModal(highlightId = '') {
@@ -1272,16 +1410,14 @@ function openProtocolsModal(highlightId = '') {
   const webdavUrl = `${origin}/webdav/${encodedWebdavDirs}`;
   const s3EndpointUrl = `${origin}/s3/silo`;
 
-  const wgetCmd = `wget -r -np -nH "${autoindexUrl}"`;
-  const rcloneHttpCmd = `rclone copy --http-url "${origin}" :http:/items ./silo-mirror`;
   const awsCliCmd = `aws --endpoint-url=${origin}/s3 s3 ls s3://silo/${s3Prefix}`;
 
   els.protocolsScopeBanner.innerHTML = `
     <div>
       <strong>Active Scope:</strong> <code>${escapeHtml(folderPath)}</code>
-      ${qs ? ` · Query: <code>?${escapeHtml(qs)}</code>` : ' · Full folder scope'}
+      ${qs ? ` · <code>?${escapeHtml(qs)}</code>` : ''}
     </div>
-    <span>100% Zero-Index Memory Cache</span>`;
+    <span>Zero-Syscall Snapshot Feeds</span>`;
 
   const dlnaOn = Boolean(state.health?.dlna);
   const subsonicOn = Boolean(state.health?.subsonic);
@@ -1290,92 +1426,73 @@ function openProtocolsModal(highlightId = '') {
 
   const cards = [
     {
-      id: 'dlna',
-      badge: dlnaOn ? 'Active · Smart TVs' : 'Off (-dlna=true)',
-      badgeClass: dlnaOn ? 'type-video' : 'type-other',
-      title: 'DLNA / UPnP MediaServer (DMS-1.50)',
-      desc: 'Opt-in via -dlna=true. Auto-discovered on LAN by LG webOS, Samsung Tizen, Sony Bravia, Roku, and VLC via SSDP (239.255.255.250:1900).',
-      url: `${origin}/dlna/device.xml`,
-      actionLabel: dlnaOn ? 'Device XML' : '',
-      actionHref: dlnaOn ? `${origin}/dlna/device.xml` : '',
-    },
-    {
-      id: 'subsonic',
-      badge: subsonicOn ? 'Active · Music Apps' : 'Off (-subsonic=true)',
-      badgeClass: subsonicOn ? 'type-audio' : 'type-other',
-      title: 'OpenSubsonic Music Server API (/rest/)',
-      desc: 'Opt-in via -subsonic=true. Enter this server root URL in Symfonium, Feishin, Supersonic, Amperfy, DSub, or Play:Sub.',
-      url: origin,
-      actionLabel: subsonicOn ? 'Test Ping JSON' : '',
-      actionHref: subsonicOn ? `${origin}/rest/ping.view?v=1.16.1&c=silo&f=json` : '',
-    },
-    {
       id: 'xspf',
-      badge: 'VLC Tree + Subtitles',
-      badgeClass: 'type-video',
-      title: 'VLC Native Tree Playlist (.xspf)',
-      desc: 'Preserves full nested folder hierarchy via <vlc:node> and automatically attaches paired remote .srt/.ass/.vtt subtitles.',
+      badge: 'VLC + Subtitles',
+      title: 'VLC Playlist (.xspf)',
+      desc: 'Preserves full nested folder tree and attaches paired remote WebVTT/SRT subtitles.',
       url: xspfUrl,
-      actionLabel: 'Launch .xspf',
+      actionLabel: 'Open .xspf',
       actionHref: xspfUrl,
     },
     {
-      id: 'm3u',
-      badge: 'Universal Stream',
-      badgeClass: 'type-audio',
-      title: 'M3U8 Stream Playlist',
-      desc: 'Extended #EXTM3U stream playlist with #EXTVLCOPT:sub-file directives for VLC, MPV, IINA, Infuse, and foobar2000.',
-      url: m3uUrl,
-      actionLabel: 'Open .m3u8',
-      actionHref: m3uUrl,
-    },
-    {
       id: 'rss',
-      badge: 'Podcast / Media Feed',
-      badgeClass: 'type-folder',
-      title: 'Podcast & Media RSS 2.0',
-      desc: 'Standard RSS 2.0 enclosure feed populated with Shadow Metadata titles and descriptions for Apple Podcasts, Pocket Casts & Overcast.',
+      badge: 'Podcasts',
+      title: 'Podcast RSS 2.0',
+      desc: 'Subscribe in Apple Podcasts, Pocket Casts, Overcast, or AntennaPod.',
       url: rssUrl,
-      actionLabel: 'Open RSS XML',
+      actionLabel: 'Open RSS',
       actionHref: rssUrl,
     },
     {
       id: 'opds',
-      badge: 'eBooks & Comics',
-      badgeClass: 'type-document',
-      title: 'OPDS 1.2 Acquisition Catalog',
-      desc: 'Atom acquisition feed for browsing & downloading EPUB, PDF, CBZ, and CBR libraries directly inside KOReader, Panels, and Thorium.',
+      badge: 'E-readers',
+      title: 'E-books OPDS 1.2',
+      desc: 'Browse and download EPUB, PDF, and CBZ books in KOReader, Panels, or Thorium.',
       url: opdsUrl,
       actionLabel: 'Open OPDS',
       actionHref: opdsUrl,
     },
     {
+      id: 'subsonic',
+      badge: subsonicOn ? 'Active' : 'Off (-subsonic)',
+      title: 'Music Subsonic (/rest/)',
+      desc: 'Connect Symfonium, Feishin, Supersonic, Amperfy, or DSub to this server URL.',
+      url: origin,
+      actionLabel: subsonicOn ? 'Ping' : '',
+      actionHref: subsonicOn ? `${origin}/rest/ping.view?v=1.16.1&c=silo&f=json` : '',
+    },
+    {
       id: 'webdav',
-      badge: webdavOn ? 'Active · Network Mount' : 'Off (-webdav=true)',
-      badgeClass: webdavOn ? 'type-image' : 'type-other',
-      title: 'WebDAV Read-Only Virtual Drive',
-      desc: 'Opt-in via -webdav=true. Mount directly in macOS Finder (Cmd+K), Windows Explorer, Infuse, Kodi, or VLC.',
+      badge: webdavOn ? 'Active' : 'Off (-webdav)',
+      title: 'WebDAV Network Drive',
+      desc: 'Mount read-only in macOS Finder (⌘K), Windows Explorer, Infuse, or Kodi.',
       url: webdavUrl,
     },
     {
       id: 's3',
-      badge: s3ApiOn ? 'Active · Object API' : 'Off (-s3-api=true)',
-      badgeClass: s3ApiOn ? 'type-video' : 'type-other',
-      title: 'S3-Compatible Endpoint',
-      desc: 'Opt-in via -s3-api=true. Point AWS CLI, rclone, or a downstream Silo peer (-backend=s3) directly at this Silo instance.',
+      badge: s3ApiOn ? 'Active' : 'Off (-s3-api)',
+      title: 'S3 Gateway',
+      desc: 'Point AWS CLI, rclone, or downstream tools at Silo.',
       url: s3EndpointUrl,
       snippets: [awsCliCmd],
     },
     {
-      id: 'autoindex',
-      badge: 'CLI Mirroring',
-      badgeClass: 'type-other',
-      title: 'Semantic Autoindex HTML',
-      desc: 'Clean HTML anchor index engineered for high-speed recursive CLI mirroring and HTTP directory scrapers.',
-      url: autoindexUrl,
+      id: 'dlna',
+      badge: dlnaOn ? 'Active' : 'Off (-dlna)',
+      title: 'Smart TV DLNA / UPnP',
+      desc: 'Auto-discovered on Wi-Fi by LG webOS, Samsung Tizen, Sony/Google TV, Roku, and VLC.',
+      url: `${origin}/dlna/device.xml`,
+      actionLabel: dlnaOn ? 'Device XML' : '',
+      actionHref: dlnaOn ? `${origin}/dlna/device.xml` : '',
+    },
+    {
+      id: 'm3u',
+      badge: 'Stream Queue',
+      title: 'M3U8 Stream Playlist & Autoindex',
+      desc: 'Universal stream playlist for mpv/IINA, plus /items HTML autoindex.',
+      url: m3uUrl,
       actionLabel: 'Open /items',
       actionHref: autoindexUrl,
-      snippets: [wgetCmd, rcloneHttpCmd],
     },
   ];
 
@@ -1385,15 +1502,15 @@ function openProtocolsModal(highlightId = '') {
       <article class="proto-card${highlightId === c.id ? ' highlighted' : ''}" id="proto-card-${c.id}">
         <div class="proto-card-head">
           <h3 class="proto-card-title">${escapeHtml(c.title)}</h3>
-          <span class="type-pill ${c.badgeClass}">${escapeHtml(c.badge)}</span>
+          <span class="neutral-chip">${escapeHtml(c.badge)}</span>
         </div>
         <p class="proto-card-desc">${escapeHtml(c.desc)}</p>
         <div class="proto-url-row">
           <input class="proto-url-input" type="text" readonly value="${escapeHtml(c.url)}" aria-label="${escapeHtml(c.title)} URL" />
-          <button type="button" class="btn btn-secondary btn-compact" data-copy-text="${escapeHtml(c.url)}">Copy URL</button>
+          <button type="button" class="btn btn-outline btn-compact" data-copy-text="${escapeHtml(c.url)}">Copy</button>
           ${
             c.actionHref
-              ? `<a class="btn btn-primary btn-compact" href="${escapeHtml(c.actionHref)}" target="_blank" rel="noopener">${escapeHtml(c.actionLabel)}</a>`
+              ? `<a class="btn btn-outline-strong btn-compact" href="${escapeHtml(c.actionHref)}" target="_blank" rel="noopener">${escapeHtml(c.actionLabel)}</a>`
               : ''
           }
         </div>
@@ -1404,7 +1521,7 @@ function openProtocolsModal(highlightId = '') {
                   (cmd) => `
                 <div class="proto-cli-block">
                   <code class="proto-cli-code">${escapeHtml(cmd)}</code>
-                  <button type="button" class="proto-cli-copy" data-copy-text="${escapeHtml(cmd)}">Copy CLI</button>
+                  <button type="button" class="proto-cli-copy" data-copy-text="${escapeHtml(cmd)}">Copy</button>
                 </div>`
                 )
                 .join('')
@@ -1418,13 +1535,12 @@ function openProtocolsModal(highlightId = '') {
     els.protocolsModal.showModal();
   }
   if (highlightId) {
-    const targetCard = $(`proto-card-${highlightId}`);
-    targetCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    $(`proto-card-${highlightId}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 }
 
 // ============================================================================
-// Upload & Write-Only Inbox Modal (POST /upload/ & POST /inbox/?user=...)
+// Upload & Write-Only Inbox Modal (POST /upload/ & POST /inbox/)
 // ============================================================================
 
 function syncUploadModalTabs() {
@@ -1452,14 +1568,14 @@ function syncUploadModalTabs() {
   if (isInbox) {
     els.uploadTargetPill.textContent = inboxPath;
     els.uploadModeDescription.innerHTML = state.readonly
-      ? `<strong>Write-Only Inbox Active:</strong> Main archive is in Read-Only mode, but external submissions into <code>${escapeHtml(inboxPath)}</code> are enabled.`
-      : `<strong>Isolated Inbox Dropbox:</strong> Drops files directly into <code>${escapeHtml(inboxPath)}</code> via <code>POST /inbox/</code> without mixing into your current folder.`;
+      ? `<strong>Write-Only Inbox:</strong> Archive is Read-only, allowing drops into <code>${escapeHtml(inboxPath)}</code>.`
+      : `<strong>Inbox Dropbox:</strong> Drops files into <code>${escapeHtml(inboxPath)}</code> via <code>POST /inbox/</code>.`;
     els.startUploadBtn.textContent = 'Drop into Inbox';
   } else {
     const targetLabel = state.dirs.length ? `/${state.dirs.join('/')}` : 'Root (/)';
     els.uploadTargetPill.textContent = targetLabel;
-    els.uploadModeDescription.innerHTML = `<strong>Archive Upload:</strong> Uploads files directly into current directory <code>${escapeHtml(targetLabel)}</code> via <code>POST /upload/</code>.`;
-    els.startUploadBtn.textContent = 'Upload to Archive';
+    els.uploadModeDescription.innerHTML = `<strong>Archive Upload:</strong> Uploads files into <code>${escapeHtml(targetLabel)}</code> via <code>POST /upload/</code>.`;
+    els.startUploadBtn.textContent = 'Upload Files';
   }
 
   renderUploadQueue();
@@ -1467,7 +1583,7 @@ function syncUploadModalTabs() {
 
 function openUploadModal(preferredTab = '') {
   if (!canIngestAny()) {
-    showToast('Server is in strict Read-Only mode', true);
+    showToast('Server is in Read-only mode', true);
     return;
   }
   if (preferredTab === 'inbox' || (state.readonly && state.inbox)) {
@@ -1533,7 +1649,7 @@ function uploadSingleFile(file, onProgress) {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve();
       } else if (xhr.status === 401) {
-        reject(new Error('401 Unauthorized — check X-API-Key in top bar'));
+        reject(new Error('401 Unauthorized — configure X-API-Key'));
       } else {
         reject(new Error(`HTTP ${xhr.status}`));
       }
@@ -1578,7 +1694,7 @@ async function runUploadQueue() {
         ? `into /inbox/${state.inboxSender.trim() ? `${state.inboxSender.trim()}/` : ''}`
         : `to ${state.dirs.length ? `/${state.dirs.join('/')}` : 'Root'}`;
 
-    showToast(`Uploaded ${total} ${total === 1 ? 'file' : 'files'} ${destText}. Indexed on next background sync.`);
+    showToast(`Uploaded ${total} ${total === 1 ? 'file' : 'files'} ${destText}`);
     showPendingSyncNotice(`Uploaded ${total} ${total === 1 ? 'file' : 'files'} ${destText}.`);
   } catch (err) {
     showToast(`Upload failed: ${err.message}`, true);
@@ -1589,7 +1705,7 @@ async function runUploadQueue() {
 }
 
 // ============================================================================
-// Mobile Sidebar Drawer & Container-Delegated Event Binding
+// Event Bindings & Initialization
 // ============================================================================
 
 function setSidebarOpen(open) {
@@ -1600,7 +1716,11 @@ function setSidebarOpen(open) {
 function bindEvents() {
   // Theme & View Mode
   els.themeToggleBtn.addEventListener('click', () => {
-    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+    const isDark =
+      document.documentElement.getAttribute('data-theme') === 'dark' ||
+      (!document.documentElement.getAttribute('data-theme') &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches);
+    applyTheme(isDark ? 'light' : 'dark', true);
   });
   els.gridViewBtn.addEventListener('click', () => applyView('grid'));
   els.tableViewBtn.addEventListener('click', () => applyView('table'));
@@ -1619,14 +1739,13 @@ function bindEvents() {
     state.exclude = '';
     state.type = 'all';
     state.page = 1;
-    state.openDetailUrl = '';
     syncControlsFromState();
     renderFolderTree();
     syncUrlState(true);
     fetchFiles();
   });
 
-  // Sidebar Media Type Delegation
+  // Sidebar Media Library Filter Delegation
   els.typeNav.addEventListener('click', (e) => {
     const btn = e.target.closest('.nav-item[data-type]');
     if (!btn) return;
@@ -1649,7 +1768,7 @@ function bindEvents() {
     renderFolderTree();
   });
 
-  // Collapsible Folder Tree Delegation (zero per-node listeners)
+  // Collapsible Folder Tree Delegation
   els.folderTree.addEventListener('click', (e) => {
     const toggleBtn = e.target.closest('[data-tree-toggle]');
     if (toggleBtn) {
@@ -1675,20 +1794,26 @@ function bindEvents() {
     }
   });
 
-  // Sidebar Quick-Action Protocol Pills Delegation
+  // Sidebar Connect Endpoints Delegation
   els.sidebarProtocolPills.addEventListener('click', (e) => {
-    const pill = e.target.closest('[data-open-proto]');
-    if (!pill) return;
+    const item = e.target.closest('[data-open-proto]');
+    if (!item) return;
     setSidebarOpen(false);
-    openProtocolsModal(pill.dataset.openProto);
+    openProtocolsModal(item.dataset.openProto);
   });
 
   // Breadcrumbs Delegation
   els.breadcrumbs.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-crumb]');
-    if (!btn || btn.classList.contains('current')) return;
+    const btn = e.target.closest('button[data-crumb]');
+    if (!btn) return;
     const idx = Number(btn.dataset.crumb);
-    const nextDirs = idx < 0 ? [] : state.dirs.slice(0, idx + 1);
+    if (idx < 0) {
+      state.type = 'all';
+      syncControlsFromState();
+      navigateToDirs([], true);
+      return;
+    }
+    const nextDirs = state.dirs.slice(0, idx + 1);
     navigateToDirs(nextDirs, true);
   });
 
@@ -1701,13 +1826,10 @@ function bindEvents() {
       state.filter = '';
       state.typeahead = false;
       state.exclude = '';
-      state.type = 'all';
     } else if (spec === 'filter') {
       state.filter = '';
     } else if (spec === 'typeahead') {
       state.typeahead = false;
-    } else if (spec === 'type') {
-      state.type = 'all';
     } else if (spec.startsWith('exclude:')) {
       const term = spec.slice('exclude:'.length);
       state.exclude = parseExcludeTerms(state.exclude)
@@ -1720,7 +1842,7 @@ function bindEvents() {
     fetchFiles();
   });
 
-  // Query Engine: Search Input + Prefix/Typeahead + Exclude Popover
+  // Search Input + Filter Popover
   let searchTimer;
   els.searchInput.addEventListener('input', () => {
     clearTimeout(searchTimer);
@@ -1729,11 +1851,11 @@ function bindEvents() {
       state.page = 1;
       syncUrlState(false);
       fetchFiles();
-    }, 180);
+    }, 160);
   });
 
-  els.typeaheadToggleBtn.addEventListener('click', () => {
-    state.typeahead = !state.typeahead;
+  els.prefixModeCheck?.addEventListener('change', () => {
+    state.typeahead = Boolean(els.prefixModeCheck.checked);
     state.page = 1;
     syncControlsFromState();
     syncUrlState(false);
@@ -1753,14 +1875,15 @@ function bindEvents() {
     excludeTimer = setTimeout(() => {
       state.exclude = els.excludeInput.value;
       state.page = 1;
-      els.excludeActiveDot.hidden = parseExcludeTerms(state.exclude).length === 0;
+      syncControlsFromState();
       syncUrlState(false);
       fetchFiles();
-    }, 220);
+    }, 200);
   });
 
   els.clearExcludeBtn.addEventListener('click', () => {
     state.exclude = '';
+    state.typeahead = false;
     state.page = 1;
     syncControlsFromState();
     syncUrlState(false);
@@ -1807,7 +1930,7 @@ function bindEvents() {
   // Share View & Protocol Hub Open
   els.shareViewBtn.addEventListener('click', () => {
     syncUrlState(false);
-    copyTextToClipboard(window.location.href, 'Shareable view URL copied to clipboard');
+    copyTextToClipboard(window.location.href, 'View link copied');
   });
 
   els.openProtocolsBtn.addEventListener('click', () => openProtocolsModal(''));
@@ -1816,7 +1939,7 @@ function bindEvents() {
     els.pendingSyncBanner.hidden = true;
   });
 
-  // File Container Delegation (Cards, Rows, Empty State Buttons)
+  // File Container Delegation
   els.fileContainer.addEventListener('click', (e) => {
     if (e.target.closest('[data-stop-row]')) return;
     if (e.target.closest('[data-clear-all]')) {
@@ -1830,10 +1953,6 @@ function bindEvents() {
       fetchFiles();
       return;
     }
-    if (e.target.closest('[data-open-upload]')) {
-      openUploadModal();
-      return;
-    }
     if (e.target.closest('[data-retry-fetch]')) {
       fetchFiles();
       return;
@@ -1844,23 +1963,30 @@ function bindEvents() {
   });
 
   els.fileContainer.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' && e.key !== ' ') return;
     const item = e.target.closest('[data-idx]');
     if (!item) return;
+    e.preventDefault();
     handleItemOpen(state.files[Number(item.dataset.idx)]);
   });
 
-  // Preview Modal Delegation & Actions
+  // Preview Drawer Actions
   els.viewerModeTabs.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-viewer-mode]');
     if (!tab || tab.disabled) return;
     renderPreviewStage(tab.dataset.viewerMode);
   });
 
+  els.previewRemuxBtn?.addEventListener('click', () => {
+    if (!state.remux || !state.activeFile) return;
+    const nextMode = state.viewerMode === 'remux' ? 'video' : 'remux';
+    renderPreviewStage(nextMode);
+  });
+
   els.previewShadowContent.addEventListener('click', (e) => {
     const copyEl = e.target.closest('[data-copy-text]');
     if (copyEl) {
-      copyTextToClipboard(copyEl.dataset.copyText, 'SHA-256 hash copied');
+      copyTextToClipboard(copyEl.dataset.copyText, 'SHA-256 copied');
     }
   });
 
@@ -1868,13 +1994,13 @@ function bindEvents() {
     if (!state.activeFile) return;
     const params = buildViewSearchParams(state.activeFile.DetailURL || '');
     const url = `${window.location.origin}${window.location.pathname}?${params.toString()}`;
-    copyTextToClipboard(url, 'Item deep-link copied to clipboard');
+    copyTextToClipboard(url, 'Share link copied');
   });
 
   els.previewCopyBtn.addEventListener('click', () => {
     if (!state.activeFile) return;
     const absUrl = new URL(state.activeFile.ContentURL || '', window.location.origin).href;
-    copyTextToClipboard(absUrl, 'Direct file URL copied to clipboard');
+    copyTextToClipboard(absUrl, 'Direct file URL copied');
   });
 
   els.previewDeleteBtn.addEventListener('click', deleteActiveFile);
@@ -1890,6 +2016,7 @@ function bindEvents() {
       state.openDetailUrl = '';
       syncUrlState(false);
     }
+    renderFiles();
   });
 
   // Protocol Hub Copy Delegation
@@ -1899,7 +2026,7 @@ function bindEvents() {
     copyTextToClipboard(btn.dataset.copyText, 'Copied to clipboard');
   });
 
-  // Upload & Write-Only Inbox Modal Delegation
+  // Upload & Inbox Modal
   els.openUploadBtn.addEventListener('click', () => openUploadModal());
 
   els.uploadModeTabs.addEventListener('click', (e) => {
@@ -1911,7 +2038,9 @@ function bindEvents() {
 
   els.inboxSenderInput.addEventListener('input', () => {
     state.inboxSender = els.inboxSenderInput.value;
-    localStorage.setItem('silo_modern_inbox_sender', state.inboxSender);
+    try {
+      localStorage.setItem('silo_modern_inbox_sender', state.inboxSender);
+    } catch {}
     syncUploadModalTabs();
   });
 
@@ -1957,13 +2086,15 @@ function bindEvents() {
 
   els.saveApiKeyBtn.addEventListener('click', () => {
     state.apiKey = els.apiKeyInput.value.trim();
-    if (state.apiKey) {
-      localStorage.setItem('silo_modern_apikey', state.apiKey);
-      showToast('X-API-Key saved in browser');
-    } else {
-      localStorage.removeItem('silo_modern_apikey');
-      showToast('X-API-Key cleared');
-    }
+    try {
+      if (state.apiKey) {
+        localStorage.setItem('silo_modern_apikey', state.apiKey);
+        showToast('X-API-Key saved');
+      } else {
+        localStorage.removeItem('silo_modern_apikey');
+        showToast('X-API-Key cleared');
+      }
+    } catch {}
     updateApiKeyIndicator();
     els.apiKeyModal.close();
   });
@@ -1971,14 +2102,16 @@ function bindEvents() {
   els.clearApiKeyBtn.addEventListener('click', () => {
     state.apiKey = '';
     els.apiKeyInput.value = '';
-    localStorage.removeItem('silo_modern_apikey');
+    try {
+      localStorage.removeItem('silo_modern_apikey');
+    } catch {}
     updateApiKeyIndicator();
     els.apiKeyModal.close();
     showToast('X-API-Key cleared');
   });
 
-  // Backdrop Click Close on Dialogs
-  [els.previewModal, els.protocolsModal, els.uploadModal, els.apiKeyModal].forEach((dlg) => {
+  // Backdrop Click Close on Modal Dialogs
+  [els.protocolsModal, els.uploadModal, els.apiKeyModal].forEach((dlg) => {
     dlg.addEventListener('click', (e) => {
       if (e.target === dlg) dlg.close();
     });
@@ -1998,24 +2131,45 @@ function bindEvents() {
     els.dropOverlay.hidden = false;
   });
   window.addEventListener('dragover', (e) => {
-    if (!els.dropOverlay.hidden) e.preventDefault();
+    if (!canIngestAny() || !e.dataTransfer?.types?.includes('Files')) return;
+    e.preventDefault();
   });
   window.addEventListener('dragleave', () => {
-    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth <= 0) return;
+    dragDepth -= 1;
     if (dragDepth === 0) els.dropOverlay.hidden = true;
   });
   window.addEventListener('drop', (e) => {
-    if (els.dropOverlay.hidden) return;
+    if (!canIngestAny() || !e.dataTransfer?.files?.length) return;
+    if (els.uploadModal.open) return;
     e.preventDefault();
     dragDepth = 0;
     els.dropOverlay.hidden = true;
-    if (e.dataTransfer?.files?.length) {
-      addFilesToQueue(e.dataTransfer.files);
-      openUploadModal();
+    addFilesToQueue(e.dataTransfer.files);
+    openUploadModal();
+  });
+
+  // Keyboard Shortcuts: '/' or Cmd/Ctrl+K focuses search; Escape closes drawer
+  window.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      els.searchInput.focus();
+      els.searchInput.select();
+      return;
+    }
+    const tag = document.activeElement?.tagName;
+    if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+      e.preventDefault();
+      els.searchInput.focus();
+      els.searchInput.select();
+      return;
+    }
+    if (e.key === 'Escape' && els.previewModal.open && !els.protocolsModal.open && !els.uploadModal.open && !els.apiKeyModal.open) {
+      closePreviewDrawer();
     }
   });
 
-  // Browser Back/Forward Navigation
+  // Browser Back / Forward Navigation
   window.addEventListener('popstate', async () => {
     readStateFromUrl();
     renderFolderTree();
@@ -2023,40 +2177,26 @@ function bindEvents() {
     if (state.openDetailUrl) {
       await resolveDeepLinkedOpenFile();
     } else if (els.previewModal.open) {
-      els.previewModal.close();
-    }
-  });
-
-  // Keyboard Shortcut ('/' focuses search input)
-  window.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-      e.preventDefault();
-      els.searchInput.focus();
+      closePreviewDrawer();
     }
   });
 }
 
-// ============================================================================
-// Bootstrap
-// ============================================================================
-
 async function init() {
-  applyTheme(state.theme);
+  if (document.documentElement.getAttribute('data-theme')) {
+    state.theme = document.documentElement.getAttribute('data-theme');
+  }
   els.gridViewBtn.classList.toggle('active', state.view === 'grid');
   els.tableViewBtn.classList.toggle('active', state.view === 'table');
   updateApiKeyIndicator();
-
   readStateFromUrl();
   bindEvents();
 
   await Promise.all([fetchHealth(), fetchTree(), fetchFiles()]);
-
   if (state.openDetailUrl) {
     await resolveDeepLinkedOpenFile();
   }
 
-  // Passive read-only Cache cycle polling every 10s (no manual resync/reset buttons)
   setInterval(pollCyclePassively, CYCLE_POLL_MS);
 }
 

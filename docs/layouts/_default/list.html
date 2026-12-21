@@ -1,16 +1,29 @@
 {{ define "main" }}
-<article class="prose">
+<article class="docs-article prose">
+  <nav class="docs-breadcrumb" aria-label="Breadcrumb">
+    <a href="{{ "getting-started/quickstart/" | relURL }}">Docs</a>
+    <span aria-hidden="true">›</span>
+    <span>{{ .Title }}</span>
+  </nav>
+
   <h1>{{ .Title }}</h1>
-  {{ with .Description }}<p class="lead">{{ . }}</p>{{ end }}
-  {{ .Content }}
-  <div class="card-grid">
+  {{ with .Description }}<p class="prose-lead">{{ . }}</p>{{ end }}
+  <div class="prose-body">
+    {{ .Content }}
+  </div>
+
+  <div class="usecase-grid">
     {{ range .Pages.ByWeight }}
       <a class="usecase-card" href="{{ .RelPermalink }}">
-        {{ with .Params.badge }}<span class="card-badge">{{ . }}</span>{{ end }}
+        {{ with .Params.badge }}<span class="usecase-badge">{{ . }}</span>{{ end }}
         <h3>{{ .Title }}</h3>
         <p>{{ .Description }}</p>
       </a>
     {{ end }}
   </div>
 </article>
+{{ end }}
+
+{{ define "toc" }}
+<aside class="docs-toc" aria-hidden="true"></aside>
 {{ end }}

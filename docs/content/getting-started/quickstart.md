@@ -28,8 +28,8 @@ silo \
 
 ### On the Same Computer (`127.0.0.1:8000`)
 
-- **Full-Featured Web Workspace**: Open `http://127.0.0.1:8000/modern/`
-- **UI Style Chooser** *(Modern, ThemeForest, Codrops, Classic, Legacy)*: Open `http://127.0.0.1:8000/`
+- **Browser Media Workspace (`/modern/`)**: Open `http://127.0.0.1:8000/modern/` for grid/table browsing, ShadowMeta tags, WebVTT subtitles, and feed links
+- **Responsive Phone, Tablet & Desktop Web UI (`/`)**: Open `http://127.0.0.1:8000/` (also opened when scanning the Desktop App's Wi-Fi QR code)
 - **Mount in macOS Finder**: Press `⌘K` (*Go → Connect to Server*) → enter `http://127.0.0.1:8000/webdav/` → click **Guest**
 - **Stream All Videos in VLC**: Open VLC → *File → Open Network* (`⌘N`) → `http://127.0.0.1:8000/list/xspf/?type=video`
 

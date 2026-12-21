@@ -1,0 +1,171 @@
+{{ define "main" }}
+{{ $ver := or (getenv "HUGO_SILO_VERSION") .Site.Params.version }}
+{{ $repo := .Site.Params.github }}
+<section class="downloads-page" id="downloadsPage" data-repo="Attumm/silo">
+  <div class="site-container">
+    <header class="downloads-hero">
+      <h1>Download Silo</h1>
+      <p class="downloads-sub">
+        <span data-live-version>v{{ $ver }}</span>
+        <span aria-hidden="true"> · </span>
+        <span>Released Dec 2026</span>
+        <span aria-hidden="true"> · </span>
+        <a class="downloads-rel-link" id="releaseNotesLink" href="{{ $repo }}/releases/tag/v{{ $ver }}" target="_blank" rel="noopener">Release notes →</a>
+      </p>
+    </header>
+
+    <!-- 3-Column Grid on Desktop, 1-Column on Phone (order: macOS, Windows, Linux, CLI binaries, Docker, Build from source) -->
+    <!-- Detected OS card gets tinted background (#FEF3C7 / #2A2416), 2px primary border, "Detected" badge, moved first on phone, and its main installer button is the single amber fill on the page -->
+    <div class="downloads-grid" id="downloadsGrid">
+      <!-- 1. macOS -->
+      <article class="dl-card is-detected" id="dlCard-macos" data-os-card="macos">
+        <div class="dl-card-badge-row">
+          <span class="detected-badge" data-detected-badge>
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg>
+            <span>Detected</span>
+          </span>
+        </div>
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M13.6 10.6c0-2 1.6-3 1.7-3.1-.9-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.4 0-2.6.8-3.3 2-1.4 2.5-.4 6.1 1 8.1.7 1 1.5 2.1 2.6 2 1 0 1.4-.7 2.7-.7 1.2 0 1.6.7 2.7.7 1.1 0 1.8-1 2.5-2 .8-1.1 1.1-2.2 1.1-2.3-.1 0-2.5-1-2.5-3.1ZM11.6 4.6c.6-.7 1-1.7.9-2.6-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.5 1 .1 2-.5 2.5-1.2Z"/></svg>
+          <span>macOS</span>
+        </h2>
+        <p class="dl-card-desc">For Apple Silicon and Intel Macs. macOS 11+ supported.</p>
+        <div class="dl-card-btns">
+          <a class="dl-btn btn-amber-cta" data-dl-asset="macos-arm64" href="{{ printf "%s/releases/download/v%s/Silo-%s-macOS-arm64.dmg" $repo $ver $ver }}">
+            Apple Silicon .dmg
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-asset="macos-amd64" href="{{ printf "%s/releases/download/v%s/Silo-%s-macOS-amd64.dmg" $repo $ver $ver }}">
+            Intel .dmg
+          </a>
+        </div>
+        <p class="dl-card-foot"><span data-live-version>v{{ $ver }}</span> · Native WKWebView + Menu Bar</p>
+      </article>
+
+      <!-- 2. Windows -->
+      <article class="dl-card" id="dlCard-windows" data-os-card="windows">
+        <div class="dl-card-badge-row">
+          <span class="detected-badge" data-detected-badge hidden>
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg>
+            <span>Detected</span>
+          </span>
+        </div>
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="19" height="19" fill="currentColor" aria-hidden="true"><path d="M2.5 4.2L9.2 3.3v6.2H2.5V4.2Zm7.6-1L17.5 2.2v7.3h-7.4V3.2ZM2.5 10.4h6.7v6.3L2.5 15.8v-5.4Zm7.6 0h7.4v7.4l-7.4-1v-6.4Z"/></svg>
+          <span>Windows</span>
+        </h2>
+        <p class="dl-card-desc">Windows 10 &amp; 11 (64-bit). Native Win32 + WebView2 + Tray.</p>
+        <div class="dl-card-btns">
+          <a class="dl-btn btn-outline-site" data-dl-asset="windows-x64" href="{{ printf "%s/releases/download/v%s/Silo-%s-Windows-x64.exe" $repo $ver $ver }}">
+            .exe x64
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-asset="windows-arm64" href="{{ printf "%s/releases/download/v%s/Silo-%s-Windows-arm64.exe" $repo $ver $ver }}">
+            .exe ARM64
+          </a>
+        </div>
+        <p class="dl-card-foot">Single-file GUI executable · Zero console</p>
+      </article>
+
+      <!-- 3. Linux -->
+      <article class="dl-card" id="dlCard-linux" data-os-card="linux">
+        <div class="dl-card-badge-row">
+          <span class="detected-badge" data-detected-badge hidden>
+            <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/></svg>
+            <span>Detected</span>
+          </span>
+        </div>
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5c-2.2 0-3.5 1.8-3.5 4.2 0 1.8-.9 3.4-1.8 4.9-.8 1.4-.6 3.4.9 4.2 1.2.6 2.8.9 4.4.9s3.2-.3 4.4-.9c1.5-.8 1.7-2.8.9-4.2-.9-1.5-1.8-3.1-1.8-4.9 0-2.4-1.3-4.2-3.5-4.2Z"/><circle cx="8.8" cy="5.8" r="0.7" fill="currentColor"/><circle cx="11.2" cy="5.8" r="0.7" fill="currentColor"/></svg>
+          <span>Linux</span>
+        </h2>
+        <p class="dl-card-desc">Native GTK3 + WebKit2GTK desktop app packages (x86_64 &amp; ARM64).</p>
+        <div class="dl-card-btns">
+          <a class="dl-btn btn-outline-site" data-dl-asset="linux-appimage" href="{{ printf "%s/releases/download/v%s/Silo-%s-Linux-x86_64.AppImage" $repo $ver $ver }}">
+            AppImage
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-asset="linux-deb" href="{{ printf "%s/releases/download/v%s/silo-desktop_%s_amd64.deb" $repo $ver $ver }}">
+            .deb
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-asset="linux-arm64-appimage" href="{{ printf "%s/releases/download/v%s/Silo-%s-Linux-aarch64.AppImage" $repo $ver $ver }}">
+            ARM64 AppImage
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-asset="linux-arm64-deb" href="{{ printf "%s/releases/download/v%s/silo-desktop_%s_arm64.deb" $repo $ver $ver }}">
+            ARM64 .deb
+          </a>
+        </div>
+        <p class="dl-card-foot">FUSE-free Type-2 AppImage &amp; Debian/Ubuntu</p>
+      </article>
+
+      <!-- 4. CLI binaries -->
+      <article class="dl-card" id="dlCard-cli">
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3.5" width="16" height="13" rx="2"/><path d="M5.5 8l2.5 2-2.5 2M9.5 12h4"/></svg>
+          <span>CLI binaries</span>
+        </h2>
+        <p class="dl-card-desc">Static zero-CGo server binary for Linux, macOS, Raspberry Pi &amp; Windows.</p>
+        <div class="dl-cli-links">
+          <a data-dl-cli="darwin_arm64" href="{{ printf "%s/releases/download/v%s/silo_%s_darwin_arm64.tar.gz" $repo $ver $ver }}">macOS arm64</a>
+          <span aria-hidden="true">·</span>
+          <a data-dl-cli="darwin_amd64" href="{{ printf "%s/releases/download/v%s/silo_%s_darwin_amd64.tar.gz" $repo $ver $ver }}">macOS Intel</a>
+          <span aria-hidden="true">·</span>
+          <a data-dl-cli="linux_arm64" href="{{ printf "%s/releases/download/v%s/silo_%s_linux_arm64.tar.gz" $repo $ver $ver }}">Linux ARM64</a>
+          <span aria-hidden="true">·</span>
+          <a data-dl-cli="linux_armv7" href="{{ printf "%s/releases/download/v%s/silo_%s_linux_armv7.tar.gz" $repo $ver $ver }}">ARMv7</a>
+          <span aria-hidden="true">·</span>
+          <a data-dl-cli="windows_arm64" href="{{ printf "%s/releases/download/v%s/silo_%s_windows_arm64.zip" $repo $ver $ver }}">Win ARM64</a>
+        </div>
+        <div class="dl-card-btns">
+          <a class="dl-btn btn-outline-site" data-dl-cli="linux_amd64" href="{{ printf "%s/releases/download/v%s/silo_%s_linux_amd64.tar.gz" $repo $ver $ver }}">
+            Linux tar.gz (x64)
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-cli="darwin_arm64" href="{{ printf "%s/releases/download/v%s/silo_%s_darwin_arm64.tar.gz" $repo $ver $ver }}">
+            macOS tar.gz
+          </a>
+          <a class="dl-btn btn-outline-site" data-dl-cli="windows_amd64" href="{{ printf "%s/releases/download/v%s/silo_%s_windows_amd64.zip" $repo $ver $ver }}">
+            Windows zip
+          </a>
+        </div>
+      </article>
+
+      <!-- 5. Docker -->
+      <article class="dl-card" id="dlCard-docker">
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="9" width="3" height="2.6"/><rect x="6.5" y="9" width="3" height="2.6"/><rect x="10" y="9" width="3" height="2.6"/><rect x="6.5" y="5.8" width="3" height="2.6"/><path d="M2 12c.5 3.2 3 4.8 7.5 4.8 4.4 0 7.2-1.9 8.5-5.6-1.1-.4-2.1-.3-2.9.2-.4-1-.9-1.4-1.8-1.6"/></svg>
+          <span>Docker</span>
+        </h2>
+        <p class="dl-card-desc">Run Silo in an isolated multi-arch container (<code>:latest</code> or <code>:ffmpeg</code>).</p>
+        <div class="code-window code-window-compact">
+          <pre class="dl-docker-pre"><code><span class="tok-cmd">docker run</span> <span class="tok-flag">-p 8000:8000</span> \
+  <span class="tok-flag">-v</span> <span class="tok-str">~/Media:/files:ro</span> \
+  <span class="tok-str">ghcr.io/attumm/silo:latest</span></code></pre>
+        </div>
+      </article>
+
+      <!-- 6. Build from source -->
+      <article class="dl-card" id="dlCard-source">
+        <h2 class="dl-card-title">
+          <svg viewBox="0 0 20 20" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="15" r="2"/><circle cx="14" cy="10" r="2"/><path d="M6 7v6M8 5.8l4.2 3M8 14.2l4.2-3"/></svg>
+          <span>Build from source</span>
+        </h2>
+        <p class="dl-card-desc">Compile with Go 1.24+ stdlib — zero external module dependencies.</p>
+        <div class="dl-card-btns">
+          <a class="dl-btn btn-outline-site" href="{{ $repo }}" target="_blank" rel="noopener">
+            GitHub Repository
+          </a>
+          <a class="dl-btn btn-outline-site" id="sourceTarballLink" href="{{ printf "%s/archive/refs/tags/v%s.tar.gz" $repo $ver }}" target="_blank" rel="noopener">
+            Source code (.tar.gz)
+          </a>
+        </div>
+        <code class="dl-go-install" id="goInstallSnippet">go install github.com/Attumm/silo/cmd/silo@v{{ $ver }}</code>
+      </article>
+    </div>
+
+    <footer class="downloads-footer-links">
+      <a id="checksumsFooterLink" href="{{ printf "%s/releases/download/v%s/SHA256SUMS" $repo $ver }}" target="_blank" rel="noopener">SHA256 checksums</a>
+      <span aria-hidden="true">·</span>
+      <a href="{{ "getting-started/installation/" | relURL }}">Package managers &amp; one-line installer</a>
+      <span aria-hidden="true">·</span>
+      <a href="{{ $repo }}/releases" target="_blank" rel="noopener">Previous releases</a>
+    </footer>
+  </div>
+</section>
+{{ end }}
