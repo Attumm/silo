@@ -143,6 +143,7 @@ def verify_icons() -> None:
 
     # 1. Verify .icns contains all 7 sizes (16, 32, 64, 128, 256, 512, 1024) and 16px is byte-identical
     icns = package_desktop.make_macos_icns(png_map)
+    assert package_desktop.make_macos_icns(package_desktop.make_silo_png_256()) == icns
     assert icns[:4] == b"icns"
     total_len = struct.unpack(">I", icns[4:8])[0]
     assert total_len == len(icns)

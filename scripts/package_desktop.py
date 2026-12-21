@@ -46,7 +46,10 @@ ICO_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256)
 HICOLOR_SIZES: tuple[int, ...] = (16, 32, 48, 64, 128, 256, 512)
 
 
-def load_icon_assets(root: pathlib.Path) -> tuple[bytes, dict[int, bytes]]:
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def load_icon_assets(root: pathlib.Path = REPO_ROOT) -> tuple[bytes, dict[int, bytes]]:
     design_icons = root / "design" / "icon"
     embed_icons = root / "internal" / "desktop" / "nativeui" / "icons"
 
@@ -64,7 +67,19 @@ def load_icon_assets(root: pathlib.Path) -> tuple[bytes, dict[int, bytes]]:
     return svg_bytes, png_map
 
 
-def make_macos_icns(png_map: dict[int, bytes]) -> bytes:
+def make_silo_svg(root: pathlib.Path = REPO_ROOT) -> bytes:
+    """Returns the vectorized Granary Amber app icon SVG from the locked icon assets."""
+    return load_icon_assets(root)[0]
+
+
+def make_silo_png_256(root: pathlib.Path = REPO_ROOT) -> bytes:
+    """Returns the 256x256 Granary Amber icon PNG from design/icon assets (keeps release.yml entry-point compatibility)."""
+    return load_icon_assets(root)[1][256]
+
+
+def make_macos_icns(png_map: dict[int, bytes] | bytes | None = None) -> bytes:
+    if not isinstance(png_map, dict):
+        _, png_map = load_icon_assets(REPO_ROOT)
     chunks = bytearray()
     for tag, sz in ICNS_SIZES:
         payload = png_map[sz]
