@@ -179,7 +179,7 @@ def make_windows_coff_rsrc_syso(arch: str, png_map: dict[int, bytes]) -> bytes:
 
 
 def make_macos_info_plist(version: str) -> bytes:
-    clean_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.1"
+    clean_ver = version.split("-")[0] if version and version[0].isdigit() else "1.1.1"
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -204,6 +204,8 @@ def make_macos_info_plist(version: str) -> bytes:
   <string>11.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Silo connects Finder to your shared local WebDAV drive when you click Mount in Finder.</string>
 </dict>
 </plist>
 """.encode("utf-8")
@@ -378,7 +380,7 @@ def write_debian_package(
     svg_bytes: bytes,
     png_map: dict[int, bytes],
 ) -> None:
-    deb_ver = version if version and version[0].isdigit() else f"1.0.1~{version}"
+    deb_ver = version if version and version[0].isdigit() else f"1.1.1~{version}"
     icon_total = len(svg_bytes) + sum(len(png_map[sz]) for sz in HICOLOR_SIZES)
     installed_kb = max(1, (len(bin_bytes) + icon_total) // 1024)
     control = f"""Package: silo-desktop
