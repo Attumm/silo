@@ -8,6 +8,12 @@ package nativeui
 
 #include <stdlib.h>
 
+extern void siloDarwinSetIcons(
+	const void *tray16, int tray16Len,
+	const void *tray22, int tray22Len,
+	const void *tray32, int tray32Len,
+	const void *app256, int app256Len
+);
 extern void siloDarwinRunApp(const char *cURL);
 extern void siloDarwinQuitApp(void);
 extern void siloDarwinFocusWindow(void);
@@ -76,11 +82,25 @@ func PickerAvailable(_ Callbacks) bool {
 	return true
 }
 
+func slicePtr(b []byte) unsafe.Pointer {
+	if len(b) == 0 {
+		return nil
+	}
+	return unsafe.Pointer(&b[0])
+}
+
 func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) error {
 	darwinMu.Lock()
 	darwinCb = cb
 	darwinOnExit = onExit
 	darwinMu.Unlock()
+
+	C.siloDarwinSetIcons(
+		slicePtr(Tray16PNG), C.int(len(Tray16PNG)),
+		slicePtr(Tray22PNG), C.int(len(Tray22PNG)),
+		slicePtr(Tray32PNG), C.int(len(Tray32PNG)),
+		slicePtr(Icon256PNG), C.int(len(Icon256PNG)),
+	)
 
 	go func() {
 		<-ctx.Done()

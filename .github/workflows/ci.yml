@@ -68,6 +68,8 @@ jobs:
           if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
             sudo softwareupdate --install-rosetta --agree-to-license || true
           fi
+      - name: Run Granary Amber UI & Icon Contract Gate on macOS
+        run: python3 scripts/granary_amber_contract.py
       - name: Run Gate 4 macOS .dmg, codesign, otool & Live Silo.app Cocoa + WKWebView E2E
         env:
           SILO_DESKTOP_LIVE_WINDOW: "1"
@@ -88,6 +90,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.24"
+      - name: Run Granary Amber UI & Icon Contract Gate on Windows
+        run: python scripts/granary_amber_contract.py
       - name: Run Gate 4 Windows PE32+ GUI/CUI Headers & Live Win32 + WebView2 E2E
         env:
           SILO_DESKTOP_LIVE_WINDOW: "1"

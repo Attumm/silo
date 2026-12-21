@@ -18,30 +18,56 @@ static int gCachedRunning = 1;
 static int gCachedPort = 8000;
 static NSString *gCachedFolder = @"Downloads";
 
+static NSData *gTray16Data = nil;
+static NSData *gTray22Data = nil;
+static NSData *gTray32Data = nil;
+static NSData *gApp256Data = nil;
+
+void siloDarwinSetIcons(
+	const void *tray16, int tray16Len,
+	const void *tray22, int tray22Len,
+	const void *tray32, int tray32Len,
+	const void *app256, int app256Len
+) {
+	@autoreleasepool {
+		if (tray16 != NULL && tray16Len > 0) {
+			gTray16Data = [NSData dataWithBytes:tray16 length:(NSUInteger)tray16Len];
+		}
+		if (tray22 != NULL && tray22Len > 0) {
+			gTray22Data = [NSData dataWithBytes:tray22 length:(NSUInteger)tray22Len];
+		}
+		if (tray32 != NULL && tray32Len > 0) {
+			gTray32Data = [NSData dataWithBytes:tray32 length:(NSUInteger)tray32Len];
+		}
+		if (app256 != NULL && app256Len > 0) {
+			gApp256Data = [NSData dataWithBytes:app256 length:(NSUInteger)app256Len];
+		}
+	}
+}
+
 static NSImage *createSiloMenuBarIcon(void) {
-	NSSize size = NSMakeSize(18, 18);
-	NSImage *img = [NSImage imageWithSize:size flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
-		NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(1.5, 1.5, 15.0, 15.0) xRadius:4.0 yRadius:4.0];
-		[[NSColor labelColor] setFill];
-		[bg fill];
-
-		NSDictionary *attrs = @{
-			NSFontAttributeName: [NSFont boldSystemFontOfSize:11.5],
-			NSForegroundColorAttributeName: [NSColor clearColor]
-		};
-		(void)attrs;
-
-		// Cut out crisp 'S' glyph using destinationOut compositing so macOS menu bar tinting works in light & dark mode
-		[[NSGraphicsContext currentContext] setCompositingOperation:NSCompositingOperationDestinationOut];
-		NSDictionary *cutAttrs = @{
-			NSFontAttributeName: [NSFont boldSystemFontOfSize:12.0],
-			NSForegroundColorAttributeName: [NSColor blackColor]
-		};
-		NSString *s = @"S";
-		NSSize ts = [s sizeWithAttributes:cutAttrs];
-		[s drawAtPoint:NSMakePoint((18.0 - ts.width) / 2.0, (18.0 - ts.height) / 2.0 - 0.5) withAttributes:cutAttrs];
-		return YES;
-	}];
+	NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(18.0, 18.0)];
+	if (gTray16Data != nil) {
+		NSBitmapImageRep *rep16 = [NSBitmapImageRep imageRepWithData:gTray16Data];
+		if (rep16 != nil) {
+			[rep16 setSize:NSMakeSize(18.0, 18.0)];
+			[img addRepresentation:rep16];
+		}
+	}
+	if (gTray22Data != nil) {
+		NSBitmapImageRep *rep22 = [NSBitmapImageRep imageRepWithData:gTray22Data];
+		if (rep22 != nil) {
+			[rep22 setSize:NSMakeSize(18.0, 18.0)];
+			[img addRepresentation:rep22];
+		}
+	}
+	if (gTray32Data != nil) {
+		NSBitmapImageRep *rep32 = [NSBitmapImageRep imageRepWithData:gTray32Data];
+		if (rep32 != nil) {
+			[rep32 setSize:NSMakeSize(18.0, 18.0)];
+			[img addRepresentation:rep32];
+		}
+	}
 	[img setTemplate:YES];
 	return img;
 }
@@ -188,10 +214,17 @@ static void applyTrayMenuLabelsOnMain(void) {
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+	if ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleIconFile"] == nil && gApp256Data != nil) {
+		NSImage *dockIcon = [[NSImage alloc] initWithData:gApp256Data];
+		if (dockIcon != nil) {
+			[NSApp setApplicationIconImage:dockIcon];
+		}
+	}
+
 	[self setupMainMenu];
 	[self setupStatusBarItem];
 
-	NSRect frame = NSMakeRect(0, 0, 1260, 820);
+	NSRect frame = NSMakeRect(0, 0, 1280, 960);
 	NSUInteger style = NSWindowStyleMaskTitled |
 	                   NSWindowStyleMaskClosable |
 	                   NSWindowStyleMaskMiniaturizable |
@@ -202,7 +235,8 @@ static void applyTrayMenuLabelsOnMain(void) {
 	                                            backing:NSBackingStoreBuffered
 	                                              defer:NO];
 	[gSiloWindow setTitle:@"Silo"];
-	[gSiloWindow setMinSize:NSMakeSize(900, 580)];
+	[gSiloWindow setContentMinSize:NSMakeSize(1024, 760)];
+	[gSiloWindow setMinSize:NSMakeSize(1024, 760)];
 	[gSiloWindow center];
 	[gSiloWindow setDelegate:self];
 	[gSiloWindow setReleasedWhenClosed:NO];

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,301 +7,235 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <div class="app-shell" id="appShell">
-    <aside class="control-sidebar" id="controlSidebar" aria-label="Silo Controls">
-      <header class="sb-header">
-        <div class="brand-row">
-          <div class="brand-logo" aria-hidden="true">S</div>
-          <div>
-            <div class="brand-title">Silo</div>
-            <div class="brand-ver" id="versionLabel">v1.0.1 · In-Process</div>
-          </div>
+  <div class="desktop-shell" id="desktopShell">
+    <!-- Pane 1: Control Sidebar (300px fixed, 24px padding) -->
+    <aside class="control-sidebar" id="controlSidebar" aria-label="Control sidebar">
+      <div class="sidebar-top">
+        <button type="button" class="btn-primary choose-folder-btn" id="chooseFolderBtn" title="Choose Folder…">
+          <svg class="btn-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2.75 5.5A1.75 1.75 0 0 1 4.5 3.75h3.38c.46 0 .9.18 1.23.51l1.13 1.13c.33.33.77.51 1.23.51h4.03a1.75 1.75 0 0 1 1.75 1.75v6.85a1.75 1.75 0 0 1-1.75 1.75H4.5a1.75 1.75 0 0 1-1.75-1.75V5.5Z"/>
+          </svg>
+          <span class="rail-hide">Choose Folder…</span>
+        </button>
+
+        <div class="selected-path rail-hide" id="selectedFolderPath" title="No folder selected">No folder selected</div>
+
+        <div class="status-pill-wrap">
+          <button type="button" class="status-pill status-stopped" id="statusPill" title="Server status" aria-live="polite">
+            <span class="status-dot" id="statusDot" aria-hidden="true"></span>
+            <span class="status-label rail-hide" id="statusHeadline">Stopped</span>
+          </button>
         </div>
-        <div class="header-actions">
-          <button type="button" class="icon-btn" id="themeToggleBtn" title="Toggle Light / Dark theme" aria-label="Toggle theme">◐</button>
-          <button type="button" class="ghost-danger-btn" id="quitAppBtn" title="Stop Silo and quit">Quit</button>
+
+        <div class="error-note rail-hide" id="errorBanner" role="alert" hidden></div>
+      </div>
+
+      <div class="sidebar-divider rail-hide" role="separator"></div>
+
+      <section class="sharing-section" id="sharingSection" aria-labelledby="sharingHeading">
+        <h2 class="section-label rail-hide" id="sharingHeading">Sharing</h2>
+
+        <div class="toggle-list" id="sharingToggles">
+          <label class="toggle-row" for="capWebUI" title="Web UI">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="7.25"/><path d="M2.75 10h14.5M10 2.75c2 2.1 3.1 4.6 3.1 7.25S12 15.15 10 17.25c-2-2.1-3.1-4.6-3.1-7.25S8 4.85 10 2.75Z"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">Web UI</span>
+            <input type="checkbox" class="toggle-input" id="capWebUI" data-cap="webUi" checked>
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
+
+          <label class="toggle-row" for="capDLNA" title="DLNA / Smart TV">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4" width="15" height="10" rx="1.75"/><path d="M6.5 16.5h7"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">DLNA / Smart TV</span>
+            <input type="checkbox" class="toggle-input" id="capDLNA" data-cap="dlna" checked>
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
+
+          <label class="toggle-row" for="capWebDAV" title="WebDAV">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6.5h14v9H3z"/><path d="M3 6.5l2.5-3h9l2.5 3"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">WebDAV</span>
+            <input type="checkbox" class="toggle-input" id="capWebDAV" data-cap="webdav" checked>
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
+
+          <label class="toggle-row" for="capRSS" title="Podcast RSS">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5.25" cy="14.75" r="1.25" fill="currentColor"/><path d="M4 10.25a5.75 5.75 0 0 1 5.75 5.75M4 5.75A10.25 10.25 0 0 1 14.25 16"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">Podcast RSS</span>
+            <input type="checkbox" class="toggle-input" id="capRSS" data-cap="rss" checked>
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
+
+          <label class="toggle-row" for="capOPDS" title="OPDS e-books">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 4.5h5a2 2 0 0 1 2 2v9.5a1.5 1.5 0 0 0-1.5-1.5H3.5v-10Zm13 0h-5a2 2 0 0 0-2 2v9.5a1.5 1.5 0 0 1 1.5-1.5h5.5v-10Z"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">OPDS e-books</span>
+            <input type="checkbox" class="toggle-input" id="capOPDS" data-cap="opds" checked>
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
+
+          <label class="toggle-row" for="capS3API" title="S3 API">
+            <span class="toggle-icon rail-only" aria-hidden="true">
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><ellipse cx="10" cy="5.5" rx="6" ry="2.25"/><path d="M4 5.5v9c0 1.24 2.69 2.25 6 2.25s6-1.01 6-2.25v-9"/><path d="M4 10c0 1.24 2.69 2.25 6 2.25s6-1.01 6-2.25"/></svg>
+            </span>
+            <span class="toggle-text rail-hide">S3 API</span>
+            <input type="checkbox" class="toggle-input" id="capS3API" data-cap="s3Api">
+            <span class="toggle-track" aria-hidden="true"><span class="toggle-knob"></span></span>
+          </label>
         </div>
-      </header>
+      </section>
 
-      <div class="sb-scroll">
-        <!-- Live Status & Quick Actions Card -->
-        <section class="card status-card">
-          <div class="status-row">
-            <div class="status-indicator">
-              <span class="status-dot" id="statusDot"></span>
-              <div>
-                <div class="status-headline" id="statusHeadline">Starting…</div>
-                <div class="status-meta" id="statusMeta">Port 8000</div>
-              </div>
-            </div>
-            <button type="button" class="power-btn" id="powerToggleBtn">Stop</button>
+      <!-- Pinned bottom: "Connect a phone" card (252px wide, 16px padding, >=24px above) -->
+      <div class="qr-card-spacer">
+        <section class="qr-card rail-hide" id="connectPhoneCard" aria-labelledby="connectPhoneHeading">
+          <h3 class="qr-card-title" id="connectPhoneHeading">Connect a phone</h3>
+
+          <div class="qr-box" id="qrBox">
+            <img id="qrImg" class="qr-img" width="220" height="220" alt="Scan QR code to open Silo on Wi-Fi" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'/%3E">
           </div>
 
-          <div class="quick-actions-row">
-            <button type="button" class="qa-btn" id="mountDriveBtn" title="Mount WebDAV network drive in Finder / Explorer">Mount Drive</button>
-            <button type="button" class="qa-btn" id="quickBrowserBtn" title="Open Silo Web UI in system browser">Open in Browser ↗</button>
-            <button type="button" class="qa-btn" id="showQrModalBtn" title="Enlarge Wi-Fi QR code for phone or tablet">QR Code</button>
-          </div>
+          <button type="button" class="btn-outline qr-popover-trigger" id="showQrPopoverBtn" aria-expanded="false" aria-controls="qrPopover">
+            Show QR
+          </button>
 
-          <div class="error-banner" id="errorBanner" hidden></div>
-        </section>
+          <div class="qr-caption">Scan on Wi-Fi</div>
+          <div class="qr-url" id="qrUrlLabel" title="http://127.0.0.1:8000/">http://127.0.0.1:8000/</div>
 
-        <!-- 1. Directory Chooser Card -->
-        <section class="card">
-          <div class="section-head">
-            <h2>1. Folder to Share</h2>
-            <button type="button" class="mini-link-btn" id="revealFolderBtn" title="Reveal folder in Finder / Explorer">Show in Finder ↗</button>
-          </div>
-
-          <div class="active-folder-box">
-            <div class="folder-name" id="activeFolderName">Downloads</div>
-            <div class="folder-path" id="activeFolderPath">~/Downloads</div>
-          </div>
-
-          <div class="folder-btn-row">
-            <button type="button" class="primary-btn" id="chooseFolderNativeBtn">Choose Folder…</button>
-            <button type="button" class="secondary-btn" id="browseFolderModalBtn" title="Visual folder browser">Browse…</button>
-          </div>
-
-          <div class="quick-dirs-wrap">
-            <div class="sub-label">Quick folders:</div>
-            <div class="quick-chips" id="quickDirsRow"></div>
+          <div class="qr-actions">
+            <button type="button" class="btn-outline qr-action-btn" id="openBrowserBtn">Open in Browser</button>
+            <button type="button" class="btn-outline qr-action-btn" id="mountFinderBtn">Mount in Finder</button>
           </div>
         </section>
 
-        <!-- 2. Capabilities On/Off Switches -->
-        <section class="card">
-          <div class="section-head">
-            <h2>2. Capabilities</h2>
-            <span class="apply-pill" id="applyStatePill" hidden>Applying…</span>
+        <!-- Rail-mode compact Show QR icon button (below 900px width) -->
+        <button type="button" class="btn-icon-ghost rail-only rail-qr-btn" id="railQrBtn" title="Show QR" aria-label="Show QR">
+          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="0.8"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="0.8"/><path d="M11.5 11.5h2.5v2.5h-2.5zM15 14h2v3h-3v-1.5"/></svg>
+        </button>
+
+        <!-- "Show QR" popover for very short (<690px) or narrow (<900px) windows -->
+        <div class="qr-popover" id="qrPopover" role="dialog" aria-label="Connect a phone QR code" hidden>
+          <div class="qr-popover-head">
+            <strong>Connect a phone</strong>
+            <button type="button" class="btn-icon-ghost" id="closeQrPopoverBtn" aria-label="Close QR popover">✕</button>
           </div>
-
-          <div class="cap-list">
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Read-Only Protection</strong>
-                <span>Prevent accidental edits or deletes</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capReadOnly" data-cap="readOnly">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Share on Wi-Fi / LAN</strong>
-                <span>Allow phones, tablets &amp; TVs on your Wi-Fi</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capAllowLAN" data-cap="allowLan">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Smart TVs (DLNA / UPnP)</strong>
-                <span>Auto-appear on Sony, LG, Samsung TVs &amp; VLC</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capDLNA" data-cap="dlna">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Music Apps (OpenSubsonic)</strong>
-                <span>Stream to Supersonic, Symfonium, Amperfy</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capSubsonic" data-cap="subsonic">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Finder / Explorer Drive (WebDAV)</strong>
-                <span>Mount folder as a virtual network drive</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capWebDAV" data-cap="webdav">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Drop-Box Inbox (<code>/inbox/</code>)</strong>
-                <span>Allow guest file drops even in Read-Only mode</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capInbox" data-cap="inbox">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Browser <code>.mkv</code> Playback <em class="tool-badge" id="ffmpegBadge"></em></strong>
-                <span>On-the-fly container remuxing for web playback</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capRemux" data-cap="remux">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>Media Tags &amp; Cover Art <em class="tool-badge" id="ffprobeBadge"></em></strong>
-                <span>Extract ID3/FLAC/MP4 duration, artist &amp; artwork</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capProbe" data-cap="probe">
-            </label>
-
-            <label class="cap-row">
-              <div class="cap-copy">
-                <strong>S3 Endpoint (<code>/s3</code>)</strong>
-                <span>Expose folder to rclone &amp; S3-compatible clients</span>
-              </div>
-              <input type="checkbox" class="ios-switch" id="capS3API" data-cap="s3Api">
-            </label>
+          <div class="qr-popover-frame">
+            <img id="qrPopoverImg" class="qr-img" width="220" height="220" alt="Wi-Fi QR Code" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'/%3E">
           </div>
-        </section>
-
-        <!-- 3. Wi-Fi QR Code & Active Device Endpoints -->
-        <section class="card" id="wifiQrSection">
-          <div class="section-head">
-            <h2>3. Phone Wi-Fi QR &amp; Device Links</h2>
-          </div>
-
-          <div class="qr-inline-card" id="qrInlineCard">
-            <img id="qrInlineImg" class="qr-thumb" alt="Wi-Fi QR Code" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
-            <div class="qr-inline-copy">
-              <strong id="qrInlineTitle">Scan on Wi-Fi</strong>
-              <span id="qrInlineSubtitle">Point your phone camera to open your files immediately.</span>
-              <code id="qrInlineUrl">http://127.0.0.1:8000/modern/</code>
-            </div>
-          </div>
-
-          <div class="endpoints-list" id="endpointsList"></div>
-        </section>
-
-        <!-- 4. Advanced Settings & Logs -->
-        <details class="card details-card" id="advancedDetails">
-          <summary>Advanced Settings &amp; Activity Log</summary>
-          <div class="adv-body">
-            <div class="field-grid">
-              <label class="field">
-                <span>Port</span>
-                <input type="number" id="advPort" min="1" max="65535" value="8000">
-              </label>
-              <label class="field">
-                <span>Sync Interval (sec)</span>
-                <input type="number" id="advSyncSec" min="5" max="86400" value="600">
-              </label>
-            </div>
-            <label class="field">
-              <span>Smart TV Friendly Name (optional)</span>
-              <input type="text" id="advDLNAName" placeholder="e.g. Living Room Silo">
-            </label>
-            <label class="field">
-              <span>Upload / Delete Password (optional)</span>
-              <input type="password" id="advAPIKey" placeholder="Leave blank for none" autocomplete="off">
-            </label>
-            <button type="button" class="secondary-btn full-btn" id="saveAdvancedBtn">Apply Settings</button>
-
-            <div class="logs-box">
-              <div class="sub-label-row">
-                <span class="sub-label">Activity log</span>
-                <button type="button" class="mini-link-btn" id="refreshStatusBtn">Refresh</button>
-              </div>
-              <pre class="logs-pre" id="logsPre">Ready.</pre>
-            </div>
-          </div>
-        </details>
+          <div class="qr-caption">Scan on Wi-Fi</div>
+          <div class="qr-url" id="qrPopoverUrl">http://127.0.0.1:8000/</div>
+        </div>
       </div>
     </aside>
 
-    <!-- Embedded Live Silo Workspace -->
-    <main class="workspace-pane">
-      <header class="workspace-bar">
-        <div class="ws-left">
-          <button type="button" class="ws-btn" id="toggleSidebarBtn" title="Show or hide controls">☰ Controls</button>
-          <span class="ws-url-pill" id="workspaceUrlPill">http://127.0.0.1:8000/modern/</span>
-        </div>
-        <div class="ws-right">
-          <label class="style-picker-label">
-            <span>Theme:</span>
-            <select id="uiStyleSelect" aria-label="Choose Silo Web UI theme">
-              <option value="/modern/">Modern</option>
-              <option value="/themeforest/">ThemeForest</option>
-              <option value="/codrops/">Codrops</option>
-              <option value="/classic/">Classic</option>
-              <option value="/legacy/">Legacy</option>
-            </select>
-          </label>
-          <button type="button" class="ws-btn" id="reloadFrameBtn" title="Reload view">↻ Reload</button>
-          <button type="button" class="ws-btn" id="openBrowserBtn" title="Open in system browser">Open in Browser ↗</button>
+    <!-- Pane 2: File Explorer (flexible, at least 480px) -->
+    <main class="explorer-pane" id="explorerPane" aria-label="File explorer">
+      <header class="explorer-toolbar">
+        <nav class="breadcrumb" id="breadcrumb" aria-label="Breadcrumb">
+          <span class="breadcrumb-current">Silo</span>
+        </nav>
+
+        <div class="toolbar-controls">
+          <div class="search-field-wrap">
+            <svg class="search-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+              <circle cx="8.75" cy="8.75" r="5.5"/><path d="M13 13l4 4"/>
+            </svg>
+            <input type="search" id="searchInput" class="search-input" placeholder="Search files" autocomplete="off" aria-label="Search files">
+          </div>
+
+          <div class="view-switch" role="group" aria-label="View mode">
+            <button type="button" class="view-switch-btn" id="gridViewBtn" aria-pressed="false" title="Grid view" aria-label="Grid view">
+              <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="2.5" width="5" height="5" rx="1"/><rect x="10.5" y="2.5" width="5" height="5" rx="1"/><rect x="2.5" y="10.5" width="5" height="5" rx="1"/><rect x="10.5" y="10.5" width="5" height="5" rx="1"/></svg>
+            </button>
+            <button type="button" class="view-switch-btn is-active" id="listViewBtn" aria-pressed="true" title="List view" aria-label="List view">
+              <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 4.5h9.5M6 9h9.5M6 13.5h9.5"/><circle cx="3.25" cy="4.5" r="0.85" fill="currentColor"/><circle cx="3.25" cy="9" r="0.85" fill="currentColor"/><circle cx="3.25" cy="13.5" r="0.85" fill="currentColor"/></svg>
+            </button>
+          </div>
+
+          <button type="button" class="btn-icon-ghost" id="togglePreviewBtn" aria-pressed="true" title="Toggle Preview Pane (⌘⌥I)" aria-label="Toggle Preview Pane">
+            <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2.75" width="14" height="12.5" rx="2"/><path d="M11.25 2.75v12.5"/></svg>
+          </button>
+
+          <button type="button" class="btn-icon-ghost" id="themeToggleBtn" title="Switch Light / Dark theme" aria-label="Toggle theme">
+            <svg class="theme-icon-sun" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="9" cy="9" r="3.5"/><path d="M9 1.75v1.75M9 14.5v1.75M1.75 9H3.5M14.5 9h1.75M3.87 3.87l1.24 1.24M12.89 12.89l1.24 1.24M14.13 3.87l-1.24 1.24M5.11 12.89l-1.24 1.24"/></svg>
+            <svg class="theme-icon-moon" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M14.5 11.1A5.8 5.8 0 0 1 6.9 3.5a5.8 5.8 0 1 0 7.6 7.6Z"/></svg>
+          </button>
         </div>
       </header>
 
-      <div class="workspace-stage">
-        <iframe id="siloWorkspaceFrame" title="Silo Live Workspace" src="about:blank"></iframe>
-        <div class="stopped-overlay" id="stoppedOverlay" hidden>
-          <div class="stopped-card">
-            <div class="stopped-icon">○</div>
-            <h3>Silo Server is Paused</h3>
-            <p>Start the server to browse and stream your shared folder across your devices.</p>
-            <button type="button" class="primary-btn" id="overlayStartBtn">▶ Start Silo Server</button>
+      <div class="explorer-body" id="explorerBody">
+        <!-- Empty state (no folder selected) -->
+        <div class="empty-dropzone" id="emptyState" hidden>
+          <div class="empty-dropzone-inner">
+            <svg class="empty-folder-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 13a4 4 0 0 1 4-4h8.2a4 4 0 0 1 2.83 1.17l2.74 2.74A4 4 0 0 0 26.6 14H38a4 4 0 0 1 4 4v17a4 4 0 0 1-4 4H10a4 4 0 0 1-4-4V13Z"/>
+            </svg>
+            <h2 class="empty-title">Choose a folder to share</h2>
+            <p class="empty-subtitle">Drop a folder onto this window or choose one from your computer.</p>
+            <button type="button" class="btn-outline empty-choose-btn" id="emptyChooseFolderBtn">Choose Folder…</button>
           </div>
+        </div>
+
+        <!-- Explorer surface card (List & Grid views) -->
+        <div class="explorer-surface" id="explorerSurface">
+          <table class="explorer-table" id="explorerTable" aria-label="Shared files">
+            <thead>
+              <tr>
+                <th scope="col" class="col-name" aria-sort="ascending">
+                  <button type="button" class="col-sort-btn is-sorted" data-sort="name">
+                    <span>Name</span>
+                    <span class="sort-arrow" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="col-kind" aria-sort="none">
+                  <button type="button" class="col-sort-btn" data-sort="kind">
+                    <span>Kind</span>
+                    <span class="sort-arrow" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="col-size" aria-sort="none">
+                  <button type="button" class="col-sort-btn" data-sort="size">
+                    <span>Size</span>
+                    <span class="sort-arrow" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="col-modified" aria-sort="none">
+                  <button type="button" class="col-sort-btn" data-sort="modified">
+                    <span>Modified</span>
+                    <span class="sort-arrow" aria-hidden="true"></span>
+                  </button>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="explorerTableBody"></tbody>
+          </table>
+
+          <div class="explorer-grid" id="explorerGrid" role="listbox" aria-label="Shared files grid" hidden></div>
+
+          <div class="folder-empty-msg" id="folderEmptyMsg" hidden>No matching files in this folder.</div>
         </div>
       </div>
     </main>
-  </div>
 
-  <!-- Enlarged Wi-Fi QR Code Modal -->
-  <div class="modal-backdrop" id="qrModal" hidden>
-    <div class="modal-dialog qr-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
-      <header class="modal-head">
-        <h3 id="qrModalTitle">Connect Phone or Tablet on Wi-Fi</h3>
-        <button type="button" class="icon-btn" id="closeQrModalBtn" aria-label="Close">✕</button>
-      </header>
-      <div class="qr-modal-body">
-        <img id="qrModalImg" class="qr-large" alt="Wi-Fi QR Code" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E">
-        <p id="qrModalHint">Scan with your phone or tablet camera on the same Wi-Fi network:</p>
-        <code id="qrModalUrl" class="qr-modal-code">http://127.0.0.1:8000/modern/</code>
-      </div>
-    </div>
-  </div>
-
-  <!-- Native-styled Quit Confirmation Modal -->
-  <div class="modal-backdrop" id="quitModal" hidden>
-    <div class="modal-dialog quit-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="quitModalTitle">
-      <header class="modal-head">
-        <h3 id="quitModalTitle">Stop Server &amp; Quit Silo?</h3>
-        <button type="button" class="icon-btn" id="closeQuitModalBtn" aria-label="Close">✕</button>
-      </header>
-      <div class="quit-modal-body">
-        <p>Quitting stops your active file &amp; media server across your devices.</p>
-        <p class="quit-hint">Tip: Close the window instead to keep Silo running quietly in the menu bar / system tray.</p>
-        <div class="quit-modal-actions">
-          <button type="button" class="secondary-btn" id="cancelQuitModalBtn">Cancel</button>
-          <button type="button" class="danger-btn" id="confirmQuitModalBtn">Quit Silo</button>
+    <!-- Pane 3: Preview Pane (280px, collapsible with ⌘⌥I) -->
+    <aside class="preview-pane" id="previewPane" aria-label="File preview">
+      <div class="preview-content" id="previewContent">
+        <div class="preview-stage" id="previewStage"></div>
+        <h2 class="preview-name" id="previewName">—</h2>
+        <div class="preview-kind-size" id="previewKindSize">Select an item to preview</div>
+        <dl class="preview-meta" id="previewMeta"></dl>
+        <div class="preview-actions" id="previewActions" hidden>
+          <button type="button" class="btn-outline preview-btn" id="previewPlayBtn">Play</button>
+          <button type="button" class="btn-outline preview-btn" id="previewRevealBtn">Reveal in Finder</button>
         </div>
       </div>
-    </div>
-  </div>
-
-  <!-- Built-in Visual Folder Picker Modal -->
-  <div class="modal-backdrop" id="folderModal" hidden>
-    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="folderModalTitle">
-      <header class="modal-head">
-        <h3 id="folderModalTitle">Select Folder to Share</h3>
-        <button type="button" class="icon-btn" id="closeFolderModalBtn" aria-label="Close">✕</button>
-      </header>
-
-      <div class="modal-path-bar">
-        <button type="button" class="secondary-btn" id="dirUpBtn" title="Parent directory">↑ Up</button>
-        <input type="text" id="dirPathInput" spellcheck="false" aria-label="Directory path">
-        <button type="button" class="secondary-btn" id="dirGoBtn">Go</button>
-      </div>
-
-      <div class="modal-body">
-        <div class="modal-shortcuts" id="modalQuickList"></div>
-        <div class="modal-dir-list" id="modalDirEntries"></div>
-      </div>
-
-      <footer class="modal-foot">
-        <div class="modal-selected-preview" id="modalSelectedPreview"></div>
-        <div class="modal-foot-btns">
-          <button type="button" class="secondary-btn" id="cancelFolderModalBtn">Cancel</button>
-          <button type="button" class="primary-btn" id="confirmFolderModalBtn">Share This Folder</button>
-        </div>
-      </footer>
-    </div>
+    </aside>
   </div>
 
   <script src="/app.js"></script>

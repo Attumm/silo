@@ -22,6 +22,7 @@ const (
 	wmDestroy       = 0x0002
 	wmSize          = 0x0005
 	wmClose         = 0x0010
+	wmGetMinMaxInfo = 0x0024
 	wmCommand       = 0x0111
 	wmApp           = 0x8000
 	wmTrayCallback  = wmApp + 1
@@ -97,10 +98,12 @@ var (
 	procGetCursorPos                  = user32.NewProc("GetCursorPos")
 	procLoadCursorW                   = user32.NewProc("LoadCursorW")
 	procCreateIconIndirect            = user32.NewProc("CreateIconIndirect")
+	procGetSystemMetrics              = user32.NewProc("GetSystemMetrics")
 	procMessageBoxW                   = user32.NewProc("MessageBoxW")
 	procSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
 
 	procGetModuleHandleW            = kernel32.NewProc("GetModuleHandleW")
+	procRtlMoveMemory               = kernel32.NewProc("RtlMoveMemory")
 	procShellNotifyIconW            = shell32.NewProc("Shell_NotifyIconW")
 	procSHCreateItemFromParsingName = shell32.NewProc("SHCreateItemFromParsingName")
 
@@ -123,6 +126,14 @@ type winPOINT struct {
 
 type winRECT struct {
 	Left, Top, Right, Bottom int32
+}
+
+type minMaxInfo struct {
+	PtReserved     winPOINT
+	PtMaxSize      winPOINT
+	PtMaxPosition  winPOINT
+	PtMinTrackSize winPOINT
+	PtMaxTrackSize winPOINT
 }
 
 type winMSG struct {
@@ -376,6 +387,8 @@ var (
 	winMu           sync.Mutex
 	winHwnd         atomic.Uintptr
 	winAppIcon      uintptr
+	winAppIconSm    uintptr
+	winTrayIcon     uintptr
 	winNotifyData   notifyIconDataW
 	winController   *iCoreWebView2Controller
 	winWebView      *iCoreWebView2
@@ -431,12 +444,15 @@ func utf16Ptr(s string) *uint16 {
 	return p
 }
 
-func createSiloWinIcon() uintptr {
-	const sz = 32
+func createWinIconFromPNG(pngBytes []byte, whiteTemplate bool) uintptr {
+	sz, h, decoded, err := DecodeIconBGRA(pngBytes, whiteTemplate)
+	if err != nil || sz <= 0 || h <= 0 || len(decoded) != sz*h {
+		return 0
+	}
 	hdr := bitmapInfoHeader{
 		BiSize:     uint32(unsafe.Sizeof(bitmapInfoHeader{})),
-		BiWidth:    sz,
-		BiHeight:   -sz, // top-down 32-bit BGRA
+		BiWidth:    int32(sz),
+		BiHeight:   -int32(h), // top-down 32-bit BGRA
 		BiPlanes:   1,
 		BiBitCount: 32,
 	}
@@ -445,32 +461,12 @@ func createSiloWinIcon() uintptr {
 	if hbmColor == 0 || bitsPtr == nil {
 		return 0
 	}
-	pixels := unsafe.Slice((*uint32)(bitsPtr), sz*sz)
-	for y := 0; y < sz; y++ {
-		for x := 0; x < sz; x++ {
-			dx := max(8-x, x-23, 0)
-			dy := max(8-y, y-23, 0)
-			if x < 2 || x > 29 || y < 2 || y > 29 || dx*dx+dy*dy > 36 {
-				pixels[y*sz+x] = 0x00000000
-				continue
-			}
-			// Bold white 'S' glyph over sky-blue rounded square
-			nx := (float64(x) - 15.5) / 8.0
-			ny := (float64(y) - 15.5) / 8.0
-			topR := nx*nx + (ny+0.36)*(ny+0.36)*1.35
-			botR := nx*nx + (ny-0.36)*(ny-0.36)*1.35
-			inS := (topR >= 0.14 && topR <= 0.58 && (ny < -0.20 || nx < 0.08)) ||
-				(botR >= 0.14 && botR <= 0.58 && (ny > 0.20 || nx > -0.08)) ||
-				(absFloat(ny-0.38*nx) < 0.16 && absFloat(nx) < 0.60)
-			if inS {
-				pixels[y*sz+x] = 0xFFFFFFFF
-			} else {
-				pixels[y*sz+x] = 0xFF0284C7 // ARGB (#0284c7)
-			}
-		}
-	}
-	maskBytes := make([]byte, (sz*sz)/8)
-	hbmMask, _, _ := procCreateBitmap.Call(sz, sz, 1, 1, uintptr(unsafe.Pointer(&maskBytes[0])))
+	pixels := unsafe.Slice((*uint32)(bitsPtr), sz*h)
+	copy(pixels, decoded)
+
+	rowBytes := ((sz + 31) / 32) * 4
+	maskBytes := make([]byte, rowBytes*h)
+	hbmMask, _, _ := procCreateBitmap.Call(uintptr(sz), uintptr(h), 1, 1, uintptr(unsafe.Pointer(&maskBytes[0])))
 	ii := iconInfo{FIcon: 1, HbmMask: hbmMask, HbmColor: hbmColor}
 	hIcon, _, _ := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
 	procDeleteObject.Call(hbmColor)
@@ -480,11 +476,19 @@ func createSiloWinIcon() uintptr {
 	return hIcon
 }
 
-func absFloat(v float64) float64 {
-	if v < 0 {
-		return -v
+func createSiloWinIcon() uintptr {
+	return createWinIconFromPNG(Icon32PNG, false)
+}
+
+func createSiloWinTrayIcon() uintptr {
+	smCxSmIcon, _, _ := procGetSystemMetrics.Call(49) // SM_CXSMICON
+	if smCxSmIcon > 0 && smCxSmIcon <= 16 {
+		return createWinIconFromPNG(Tray16PNG, true)
 	}
-	return v
+	if smCxSmIcon > 16 && smCxSmIcon <= 24 {
+		return createWinIconFromPNG(Tray22PNG, true)
+	}
+	return createWinIconFromPNG(Tray32PNG, true)
 }
 
 func queryRegStringWithAccess(root syscall.Handle, subKey, valName string, extraAccess uintptr) string {
@@ -859,6 +863,16 @@ func showWinFolderDialogOnUIThread(hwnd uintptr, initialDir string) (string, boo
 
 func siloWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
+	case wmGetMinMaxInfo:
+		if lParam != 0 {
+			var mmi minMaxInfo
+			sz := unsafe.Sizeof(mmi)
+			procRtlMoveMemory.Call(uintptr(unsafe.Pointer(&mmi)), lParam, sz)
+			mmi.PtMinTrackSize.X = 1024
+			mmi.PtMinTrackSize.Y = 760
+			procRtlMoveMemory.Call(lParam, uintptr(unsafe.Pointer(&mmi)), sz)
+		}
+		return 0
 	case wmSize:
 		resizeWebView2ToClient(hwnd)
 		return 0
@@ -958,6 +972,14 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	winOnExit = onExit
 	winLaunchURL = launchURL
 	winAppIcon = createSiloWinIcon()
+	winAppIconSm = createWinIconFromPNG(Icon16PNG, false)
+	if winAppIconSm == 0 {
+		winAppIconSm = winAppIcon
+	}
+	winTrayIcon = createSiloWinTrayIcon()
+	if winTrayIcon == 0 {
+		winTrayIcon = winAppIcon
+	}
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	cursor, _, _ := procLoadCursorW.Call(0, 32512) // IDC_ARROW
@@ -968,7 +990,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 		WndProc:    syscall.NewCallback(siloWndProc),
 		Instance:   hInst,
 		Icon:       winAppIcon,
-		IconSm:     winAppIcon,
+		IconSm:     winAppIconSm,
 		Cursor:     cursor,
 		Background: 6,
 		ClassName:  clsName,
@@ -986,7 +1008,7 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 		uintptr(unsafe.Pointer(clsName)),
 		uintptr(unsafe.Pointer(utf16Ptr("Silo"))),
 		winStyle,
-		cwUseDefault, cwUseDefault, 1260, 820,
+		cwUseDefault, cwUseDefault, 1280, 960,
 		0, 0, hInst, 0,
 	)
 	if hwnd == 0 {
@@ -994,14 +1016,14 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 	}
 	winHwnd.Store(hwnd)
 
-	// Register System Tray icon
+	// Register System Tray icon (white template variant)
 	winNotifyData = notifyIconDataW{
 		CbSize:           uint32(unsafe.Sizeof(notifyIconDataW{})),
 		Hwnd:             hwnd,
 		UID:              1,
 		UFlags:           nifMessage | nifIcon | nifTip,
 		UCallbackMessage: wmTrayCallback,
-		HIcon:            winAppIcon,
+		HIcon:            winTrayIcon,
 	}
 	u16Tip, _ := syscall.UTF16FromString("Silo")
 	copy(winNotifyData.SzTip[:], u16Tip)

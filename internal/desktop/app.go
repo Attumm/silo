@@ -56,10 +56,13 @@ type DesktopConfig struct {
 	Port       int      `json:"port"`
 	AllowLAN   bool     `json:"allowLan"`
 	ReadOnly   bool     `json:"readOnly"`
+	WebUI      *bool    `json:"webUi,omitempty"`
 	DLNA       bool     `json:"dlna"`
 	DLNAName   string   `json:"dlnaName"`
 	Subsonic   bool     `json:"subsonic"`
 	WebDAV     bool     `json:"webdav"`
+	RSS        *bool    `json:"rss,omitempty"`
+	OPDS       *bool    `json:"opds,omitempty"`
 	Inbox      bool     `json:"inbox"`
 	Remux      bool     `json:"remux"`
 	Probe      bool     `json:"probe"`
@@ -68,7 +71,19 @@ type DesktopConfig struct {
 	APIKey     string   `json:"apiKey"`
 	AutoStart  bool     `json:"autoStart"`
 	UIStyle    string   `json:"uiStyle"`
+	Theme      string   `json:"theme,omitempty"`
 	RecentDirs []string `json:"recentDirs"`
+}
+
+func boolPtr(v bool) *bool {
+	return &v
+}
+
+func boolPtrOr(p *bool, fallback bool) bool {
+	if p == nil {
+		return fallback
+	}
+	return *p
 }
 
 type DesktopApplyRequest struct {
@@ -217,61 +232,79 @@ func defaultDesktopBaseDir() string {
 }
 
 func defaultDesktopConfig() DesktopConfig {
-	base := defaultDesktopBaseDir()
 	return DesktopConfig{
-		BaseDir:    base,
+		BaseDir:    "",
 		Port:       8000,
 		AllowLAN:   true,
 		ReadOnly:   true,
+		WebUI:      boolPtr(true),
 		DLNA:       true,
 		Subsonic:   true,
 		WebDAV:     true,
+		RSS:        boolPtr(true),
+		OPDS:       boolPtr(true),
 		Inbox:      false,
 		Remux:      true,
 		Probe:      false,
 		S3API:      false,
 		SyncSec:    600,
 		AutoStart:  true,
-		UIStyle:    "/modern/",
-		RecentDirs: []string{base},
+		UIStyle:    "/",
+		Theme:      "",
+		RecentDirs: []string{},
 	}
 }
 
 func normalizeUIStyle(s string) string {
 	switch strings.TrimSpace(s) {
-	case "/modern/", "/themeforest/", "/codrops/", "/classic/", "/legacy/":
+	case "/", "/modern/", "/themeforest/", "/codrops/", "/classic/", "/legacy/":
 		return strings.TrimSpace(s)
 	default:
-		return "/modern/"
+		return "/"
+	}
+}
+
+func normalizeDesktopTheme(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "light", "dark":
+		return strings.ToLower(strings.TrimSpace(s))
+	default:
+		return ""
 	}
 }
 
 func normalizeDesktopConfig(cfg DesktopConfig, prevRecent []string) (DesktopConfig, error) {
 	base := strings.TrimSpace(cfg.BaseDir)
+	seen := map[string]bool{}
+	var recent []string
+
 	if base == "" {
-		base = defaultDesktopBaseDir()
-	}
-	if strings.HasPrefix(base, "~/") || base == "~" {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if base == "~" {
-				base = home
-			} else {
-				base = filepath.Join(home, base[2:])
+		cfg.BaseDir = ""
+	} else {
+		if strings.HasPrefix(base, "~/") || base == "~" {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if base == "~" {
+					base = home
+				} else {
+					base = filepath.Join(home, base[2:])
+				}
 			}
 		}
+		absBase, err := filepath.Abs(base)
+		if err != nil {
+			return cfg, fmt.Errorf("invalid folder path: %w", err)
+		}
+		st, err := os.Stat(absBase)
+		if err != nil {
+			return cfg, fmt.Errorf("folder does not exist: %s", absBase)
+		}
+		if !st.IsDir() {
+			return cfg, fmt.Errorf("selected path is not a folder: %s", absBase)
+		}
+		cfg.BaseDir = absBase
+		seen[absBase] = true
+		recent = append(recent, absBase)
 	}
-	absBase, err := filepath.Abs(base)
-	if err != nil {
-		return cfg, fmt.Errorf("invalid folder path: %w", err)
-	}
-	st, err := os.Stat(absBase)
-	if err != nil {
-		return cfg, fmt.Errorf("folder does not exist: %s", absBase)
-	}
-	if !st.IsDir() {
-		return cfg, fmt.Errorf("selected path is not a folder: %s", absBase)
-	}
-	cfg.BaseDir = absBase
 
 	if cfg.Port <= 0 {
 		cfg.Port = 8000
@@ -285,12 +318,14 @@ func normalizeDesktopConfig(cfg DesktopConfig, prevRecent []string) (DesktopConf
 	if cfg.SyncSec < 5 {
 		cfg.SyncSec = 5
 	}
+	cfg.WebUI = boolPtr(boolPtrOr(cfg.WebUI, true))
+	cfg.RSS = boolPtr(boolPtrOr(cfg.RSS, true))
+	cfg.OPDS = boolPtr(boolPtrOr(cfg.OPDS, true))
 	cfg.DLNAName = strings.TrimSpace(cfg.DLNAName)
 	cfg.APIKey = strings.TrimSpace(cfg.APIKey)
 	cfg.UIStyle = normalizeUIStyle(cfg.UIStyle)
+	cfg.Theme = normalizeDesktopTheme(cfg.Theme)
 
-	seen := map[string]bool{absBase: true}
-	recent := []string{absBase}
 	for _, r := range append(cfg.RecentDirs, prevRecent...) {
 		r = strings.TrimSpace(r)
 		if r == "" || seen[r] {
@@ -344,7 +379,7 @@ func loadSavedDesktopConfigFromDir(configDir string) DesktopConfig {
 	if norm, err := normalizeDesktopConfig(loaded, nil); err == nil {
 		return norm
 	}
-	loaded.BaseDir = defaultDesktopBaseDir()
+	loaded.BaseDir = ""
 	if norm, err := normalizeDesktopConfig(loaded, nil); err == nil {
 		return norm
 	}
@@ -359,9 +394,12 @@ func applyDesktopConfigToSettings(s *config.Settings, cfg DesktopConfig) string 
 	bindAddr := fmt.Sprintf("%s:%d", bindHost, cfg.Port)
 
 	s.PutString("backend", "local")
-	s.PutString("base", pathutil.BasePathParser(cfg.BaseDir))
+	if strings.TrimSpace(cfg.BaseDir) != "" {
+		s.PutString("base", pathutil.BasePathParser(cfg.BaseDir))
+	}
 	s.PutString("host", bindAddr)
 	s.PutString("readonly", strconv.FormatBool(cfg.ReadOnly))
+	s.PutString("webui", strconv.FormatBool(boolPtrOr(cfg.WebUI, true)))
 	s.PutString("dlna", strconv.FormatBool(cfg.DLNA))
 	if cfg.DLNAName != "" {
 		s.PutString("dlna-name", cfg.DLNAName)
@@ -370,6 +408,8 @@ func applyDesktopConfigToSettings(s *config.Settings, cfg DesktopConfig) string 
 	}
 	s.PutString("subsonic", strconv.FormatBool(cfg.Subsonic))
 	s.PutString("webdav", strconv.FormatBool(cfg.WebDAV))
+	s.PutString("rss", strconv.FormatBool(boolPtrOr(cfg.RSS, true)))
+	s.PutString("opds", strconv.FormatBool(boolPtrOr(cfg.OPDS, true)))
 	s.PutString("inbox", strconv.FormatBool(cfg.Inbox))
 	s.PutString("remux", strconv.FormatBool(cfg.Remux))
 	s.PutString("probe", strconv.FormatBool(cfg.Probe))
@@ -426,7 +466,7 @@ func newDesktopServer(configDir string, quitFn func()) (*desktopServer, error) {
 	cat := catalog.NewCacheFiles()
 	store := storage.New(settings, cat)
 	syn := syncer.New(settings, cat, store)
-	syn.SetPaused(!savedCfg.AutoStart)
+	syn.SetPaused(!savedCfg.AutoStart || strings.TrimSpace(savedCfg.BaseDir) == "")
 	srv := server.New(settings, cat, store)
 
 	uiMode := "headless"
@@ -647,14 +687,26 @@ func (d *desktopServer) applyAndRunInProcess(shouldRun bool) error {
 	prevAddr := d.activeAddr
 	wasRunning := d.running
 
-	if !shouldRun {
+	if !shouldRun || strings.TrimSpace(cfg.BaseDir) == "" {
+		applyDesktopConfigToSettings(d.settings, cfg)
 		d.syncer.SetPaused(true)
 		d.stopDLNALocked()
 		d.stopHTTPServerLocked()
+		if strings.TrimSpace(cfg.BaseDir) == "" {
+			d.activeBase = ""
+		} else if prevBase != cfg.BaseDir {
+			d.activeBase = cfg.BaseDir
+			newStore := storage.New(d.settings, d.cat)
+			d.srv.SetStorage(newStore)
+			d.syncer.SetStorage(newStore)
+		}
 		d.stateSeq++
 		d.logs.Addf("Stopped in-process silo server")
 		port := cfg.Port
 		folder := filepath.Base(cfg.BaseDir)
+		if strings.TrimSpace(cfg.BaseDir) == "" {
+			folder = "None"
+		}
 		d.mu.Unlock()
 		nativeui.UpdateTrayState(false, port, folder)
 		return nil
@@ -811,6 +863,9 @@ func (d *desktopServer) inProcessHealthMap() map[string]any {
 		"dlnaName":  d.srv.DLNA.FriendlyName(),
 		"subsonic":  d.settings.Get("subsonic") == "true",
 		"webdav":    d.settings.Get("webdav") == "true",
+		"webui":     d.settings.Get("webui") != "false",
+		"rss":       d.settings.Get("rss") != "false",
+		"opds":      d.settings.Get("opds") != "false",
 		"s3Api":     d.settings.Get("s3-api") == "true",
 	}
 }
@@ -829,9 +884,10 @@ func (d *desktopServer) buildStatus() DesktopStatusResponse {
 	if cfg.AllowLAN && lanIP != "" {
 		lanURL = fmt.Sprintf("http://%s:%d", lanIP, cfg.Port)
 	}
-	qrTarget := serverURL + cfg.UIStyle
+	uiPath := normalizeUIStyle(cfg.UIStyle)
+	qrTarget := serverURL + uiPath
 	if lanURL != "" {
-		qrTarget = lanURL + cfg.UIStyle
+		qrTarget = lanURL + uiPath
 	}
 
 	var health map[string]any
@@ -900,6 +956,55 @@ func (d *desktopServer) isAuthenticated(r *http.Request) bool {
 	return false
 }
 
+func (d *desktopServer) matchesControlOrigin(rawOrigin, reqHost string) bool {
+	const prefix = "http://"
+	if !strings.HasPrefix(rawOrigin, prefix) {
+		return false
+	}
+	hostPort := rawOrigin[len(prefix):]
+	if hostPort == "" || strings.Contains(hostPort, "/") {
+		return false
+	}
+	if !d.validHostHeader(hostPort) {
+		return false
+	}
+	if d.controlPort <= 0 {
+		_, wantPort, err1 := net.SplitHostPort(reqHost)
+		_, gotPort, err2 := net.SplitHostPort(hostPort)
+		if err1 != nil || err2 != nil || wantPort != gotPort {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *desktopServer) validMutationSameOrigin(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+		return true
+	}
+	if hdr := strings.TrimSpace(r.Header.Get("X-Silo-Desktop-Token")); hdr != "" && pathutil.SecretEqual(hdr, d.token) {
+		return true
+	}
+	if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
+		return false
+	}
+	if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" {
+		return d.matchesControlOrigin(orig, r.Host)
+	}
+	if ref := strings.TrimSpace(r.Header.Get("Referer")); ref != "" {
+		const prefix = "http://"
+		if !strings.HasPrefix(ref, prefix) {
+			return false
+		}
+		rest := ref[len(prefix):]
+		if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+			rest = rest[:slash]
+		}
+		return d.matchesControlOrigin(prefix+rest, r.Host)
+	}
+	return false
+}
+
 func writeDesktopJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -946,6 +1051,10 @@ func (d *desktopServer) handler() http.Handler {
 				writeDesktopError(w, http.StatusMethodNotAllowed, "Method not allowed")
 				return
 			}
+			if !d.validMutationSameOrigin(r) {
+				writeDesktopError(w, http.StatusForbidden, "Cross-origin desktop control request forbidden")
+				return
+			}
 			fn(w, r)
 		}
 	}
@@ -962,7 +1071,8 @@ func (d *desktopServer) handler() http.Handler {
 			st := d.buildStatus()
 			target = st.WiFiQRURL
 		}
-		svg, err := RenderQRSVG(target)
+		darkTheme := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("theme")), "dark")
+		svg, err := RenderQRSVGThemed(target, darkTheme)
 		if err != nil {
 			writeDesktopError(w, http.StatusBadRequest, err.Error())
 			return
@@ -973,6 +1083,25 @@ func (d *desktopServer) handler() http.Handler {
 		_, _ = w.Write([]byte(svg))
 	}))
 
+	mux.HandleFunc("/api/desktop/theme", requireAuth(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Theme string `json:"theme"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
+			writeDesktopError(w, http.StatusBadRequest, "Invalid JSON theme payload")
+			return
+		}
+		d.mu.Lock()
+		d.cfg.Theme = normalizeDesktopTheme(body.Theme)
+		saveErr := d.saveConfigLocked()
+		d.mu.Unlock()
+		if saveErr != nil {
+			writeDesktopError(w, http.StatusInternalServerError, saveErr.Error())
+			return
+		}
+		writeDesktopJSON(w, http.StatusOK, d.buildStatus())
+	}))
+
 	mux.HandleFunc("/api/desktop/apply", requireAuth(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		var req DesktopApplyRequest
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
@@ -981,9 +1110,13 @@ func (d *desktopServer) handler() http.Handler {
 		}
 		d.mu.Lock()
 		prevRecent := d.cfg.RecentDirs
+		prevTheme := d.cfg.Theme
 		wasRunning := d.running
 		d.mu.Unlock()
 
+		if strings.TrimSpace(req.Theme) == "" && prevTheme != "" {
+			req.Theme = prevTheme
+		}
 		norm, err := normalizeDesktopConfig(req.DesktopConfig, prevRecent)
 		if err != nil {
 			writeDesktopError(w, http.StatusBadRequest, err.Error())
@@ -1044,6 +1177,9 @@ func (d *desktopServer) handler() http.Handler {
 			d.mu.Lock()
 			reqPath = d.cfg.BaseDir
 			d.mu.Unlock()
+			if reqPath == "" {
+				reqPath = defaultDesktopBaseDir()
+			}
 		}
 		if strings.HasPrefix(reqPath, "~/") || reqPath == "~" {
 			if home, err := os.UserHomeDir(); err == nil && home != "" {
@@ -1109,6 +1245,7 @@ func (d *desktopServer) handler() http.Handler {
 	mux.HandleFunc("/api/desktop/open-external", requireAuth(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Target string `json:"target"`
+			RelKey string `json:"relKey"`
 		}
 		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
 		d.mu.Lock()
@@ -1116,12 +1253,57 @@ func (d *desktopServer) handler() http.Handler {
 		d.mu.Unlock()
 
 		switch body.Target {
-		case "folder":
-			if err := openSystemURL(cfg.BaseDir); err != nil {
+		case "reveal":
+			if strings.TrimSpace(cfg.BaseDir) == "" {
+				writeDesktopError(w, http.StatusBadRequest, "No shared folder selected")
+				return
+			}
+			rawKey := strings.TrimSpace(body.RelKey)
+			if rawKey == "" || rawKey == "/" {
+				if err := openSystemURL(cfg.BaseDir); err != nil {
+					writeDesktopError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": cfg.BaseDir})
+				return
+			}
+			if !strings.HasPrefix(rawKey, "/") {
+				rawKey = "/" + rawKey
+			}
+			// Resolve exclusively through the in-memory Snapshot allowlist (zero filesystem syscalls!)
+			f, ok := d.cat.Get(rawKey)
+			if !ok || f == nil {
+				// Reject explicit path traversal attempts with 400; absent keys with 404
+				for _, seg := range strings.Split(strings.ReplaceAll(rawKey, "\\", "/"), "/") {
+					if seg == ".." {
+						writeDesktopError(w, http.StatusBadRequest, "Invalid relative path")
+						return
+					}
+				}
+				writeDesktopError(w, http.StatusNotFound, "Item not found in Snapshot")
+				return
+			}
+			dirs := pathutil.RemoveEmpty(strings.Split(filepath.ToSlash(f.RelPath), "/"))
+			absTarget, err := pathutil.SafeJoinBase(cfg.BaseDir, dirs, f.Name)
+			if err != nil {
+				writeDesktopError(w, http.StatusBadRequest, "Invalid item path")
+				return
+			}
+			if err := revealSystemPath(absTarget); err != nil {
 				writeDesktopError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
-			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": cfg.BaseDir})
+			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": absTarget})
+		case "folder":
+			folderTarget := cfg.BaseDir
+			if strings.TrimSpace(folderTarget) == "" {
+				folderTarget = defaultDesktopBaseDir()
+			}
+			if err := openSystemURL(folderTarget); err != nil {
+				writeDesktopError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": folderTarget})
 		case "webdav":
 			if err := mountWebDAVSystem(cfg.Port); err != nil {
 				writeDesktopError(w, http.StatusInternalServerError, err.Error())
@@ -1136,6 +1318,23 @@ func (d *desktopServer) handler() http.Handler {
 			}
 			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": webURL})
 		}
+	}))
+
+	// Same-origin authenticated forwarding to Silo's Snapshot-backed handlers (zero host syscalls on browse/search/detail/HEAD!)
+	serveSnapshotGET := requireAuth(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
+		d.recordBrowserUIClientRequest(r)
+		d.srv.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/api/files/group", serveSnapshotGET)
+	mux.HandleFunc("/api/files", serveSnapshotGET)
+	mux.HandleFunc("/list/", serveSnapshotGET)
+	mux.HandleFunc("/detail/", serveSnapshotGET)
+	mux.HandleFunc("/vtt/", serveSnapshotGET)
+	mux.HandleFunc("/remux/", serveSnapshotGET)
+	mux.HandleFunc("/cycle/", serveSnapshotGET)
+	mux.HandleFunc("/content/", requireAuth("", func(w http.ResponseWriter, r *http.Request) {
+		d.recordBrowserUIClientRequest(r)
+		d.srv.ServeHTTP(w, r)
 	}))
 
 	mux.HandleFunc("/api/desktop/quit", requireAuth(http.MethodPost, func(w http.ResponseWriter, r *http.Request) {
@@ -1264,7 +1463,7 @@ func Run(ctx context.Context) error {
 	}, "", "  ")
 	_ = os.WriteFile(instanceFile, recBytes, 0o600)
 
-	if ds.cfg.AutoStart {
+	if ds.cfg.AutoStart && strings.TrimSpace(ds.cfg.BaseDir) != "" {
 		ds.mu.Lock()
 		freePort := findAvailableDesktopPort(ds.cfg.Port, ds.cfg.AllowLAN)
 		if freePort != ds.cfg.Port {
@@ -1275,7 +1474,11 @@ func Run(ctx context.Context) error {
 		ds.mu.Unlock()
 		_ = ds.applyAndRunInProcess(true)
 	} else {
-		nativeui.UpdateTrayState(false, ds.cfg.Port, filepath.Base(ds.cfg.BaseDir))
+		folderLabel := "None"
+		if strings.TrimSpace(ds.cfg.BaseDir) != "" {
+			folderLabel = filepath.Base(ds.cfg.BaseDir)
+		}
+		nativeui.UpdateTrayState(false, ds.cfg.Port, folderLabel)
 	}
 
 	controlSrv := &http.Server{

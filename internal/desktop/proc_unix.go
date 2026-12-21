@@ -54,6 +54,16 @@ func openSystemURL(target string) error {
 	return exec.Command("xdg-open", target).Start()
 }
 
+func revealSystemPath(absPath string) error {
+	if os.Getenv("SILO_DESKTOP_NO_OPEN") == "1" {
+		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		return exec.Command("open", "-R", absPath).Start()
+	}
+	return exec.Command("xdg-open", filepath.Dir(absPath)).Start()
+}
+
 func mountWebDAVSystem(port int) error {
 	if os.Getenv("SILO_DESKTOP_NO_OPEN") == "1" {
 		return nil

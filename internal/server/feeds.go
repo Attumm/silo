@@ -179,6 +179,10 @@ type rssEnclosure struct {
 }
 
 func (s *Server) listRSSRest(w http.ResponseWriter, r *http.Request) {
+	if s.Cfg.Get("rss") == "false" {
+		ErrorResponse(w, "Podcast RSS feed is disabled", http.StatusNotFound)
+		return
+	}
 	s.SetHeader(w)
 	items := s.handleParameters(w, r)
 	base := s.Cfg.BaseExternalURL(r)
@@ -257,6 +261,10 @@ type opdsEntry struct {
 }
 
 func (s *Server) listOPDSRest(w http.ResponseWriter, r *http.Request) {
+	if s.Cfg.Get("opds") == "false" {
+		ErrorResponse(w, "OPDS catalog is disabled", http.StatusNotFound)
+		return
+	}
 	s.SetHeader(w)
 	items := s.handleParameters(w, r)
 	base := s.Cfg.BaseExternalURL(r)
