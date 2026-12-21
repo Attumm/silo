@@ -466,7 +466,7 @@ func newDesktopServer(configDir string, quitFn func()) (*desktopServer, error) {
 	cat := catalog.NewCacheFiles()
 	store := storage.New(settings, cat)
 	syn := syncer.New(settings, cat, store)
-	syn.SetPaused(!savedCfg.AutoStart || strings.TrimSpace(savedCfg.BaseDir) == "")
+	syn.SetPaused(true)
 	srv := server.New(settings, cat, store)
 
 	uiMode := "headless"
@@ -775,6 +775,7 @@ func (d *desktopServer) applyAndRunInProcess(shouldRun bool) error {
 
 	d.activeBase = cfg.BaseDir
 	d.stateSeq++
+	swapSeq := d.stateSeq
 	port := cfg.Port
 	folder := filepath.Base(cfg.BaseDir)
 	d.mu.Unlock()
@@ -785,7 +786,22 @@ func (d *desktopServer) applyAndRunInProcess(shouldRun bool) error {
 		d.syncer.SetStorage(newStore)
 		d.syncer.SetPaused(false)
 		if !d.syncer.Trigger(4 * time.Second) {
-			time.Sleep(35 * time.Millisecond)
+			// If an earlier SyncOnce was still running and occupied Syncer's 1-slot channel,
+			// retry Trigger asynchronously until this stateSeq gets one post-swap sync pass.
+			go func(expectSeq uint64) {
+				for range 120 {
+					d.mu.Lock()
+					stillCurrent := d.running && d.stateSeq == expectSeq
+					d.mu.Unlock()
+					if !stillCurrent {
+						return
+					}
+					if d.syncer.Trigger(4 * time.Second) {
+						return
+					}
+					time.Sleep(200 * time.Millisecond)
+				}
+			}(swapSeq)
 		}
 	} else {
 		d.syncer.SetPaused(false)
@@ -819,6 +835,8 @@ func (d *desktopServer) TrayPickAndApplyFolder() {
 		return
 	}
 	nextCfg.BaseDir = chosen
+	nextCfg.Probe = false
+	nextCfg.UIStyle = "/"
 	norm, err := normalizeDesktopConfig(nextCfg, prevRecent)
 	if err != nil {
 		return
@@ -851,22 +869,24 @@ func (d *desktopServer) TrayOpenBrowser() {
 
 func (d *desktopServer) inProcessHealthMap() map[string]any {
 	return map[string]any{
-		"status":    "ok",
-		"version":   config.Version(),
-		"backend":   d.settings.Get("backend"),
-		"items":     d.cat.Length(),
-		"lastCycle": d.cat.LastCycleSec(),
-		"readonly":  d.settings.Get("readonly") == "true",
-		"inbox":     d.settings.Get("inbox") == "true",
-		"remux":     d.settings.Get("remux") == "true" && config.HasFFmpeg(),
-		"dlna":      d.settings.Get("dlna") == "true",
-		"dlnaName":  d.srv.DLNA.FriendlyName(),
-		"subsonic":  d.settings.Get("subsonic") == "true",
-		"webdav":    d.settings.Get("webdav") == "true",
-		"webui":     d.settings.Get("webui") != "false",
-		"rss":       d.settings.Get("rss") != "false",
-		"opds":      d.settings.Get("opds") != "false",
-		"s3Api":     d.settings.Get("s3-api") == "true",
+		"status":        "ok",
+		"version":       config.Version(),
+		"backend":       d.settings.Get("backend"),
+		"items":         d.cat.Length(),
+		"lastCycle":     d.cat.LastCycleSec(),
+		"lastCycleNano": strconv.FormatInt(d.cat.LastCycle(), 10),
+		"updateId":      d.cat.SystemUpdateID(),
+		"readonly":      d.settings.Get("readonly") == "true",
+		"inbox":         d.settings.Get("inbox") == "true",
+		"remux":         d.settings.Get("remux") == "true" && config.HasFFmpeg(),
+		"dlna":          d.settings.Get("dlna") == "true",
+		"dlnaName":      d.srv.DLNA.FriendlyName(),
+		"subsonic":      d.settings.Get("subsonic") == "true",
+		"webdav":        d.settings.Get("webdav") == "true",
+		"webui":         d.settings.Get("webui") != "false",
+		"rss":           d.settings.Get("rss") != "false",
+		"opds":          d.settings.Get("opds") != "false",
+		"s3Api":         d.settings.Get("s3-api") == "true",
 	}
 }
 
@@ -1253,7 +1273,7 @@ func (d *desktopServer) handler() http.Handler {
 		d.mu.Unlock()
 
 		switch body.Target {
-		case "reveal":
+		case "reveal", "open":
 			if strings.TrimSpace(cfg.BaseDir) == "" {
 				writeDesktopError(w, http.StatusBadRequest, "No shared folder selected")
 				return
@@ -1289,8 +1309,14 @@ func (d *desktopServer) handler() http.Handler {
 				writeDesktopError(w, http.StatusBadRequest, "Invalid item path")
 				return
 			}
-			if err := revealSystemPath(absTarget); err != nil {
-				writeDesktopError(w, http.StatusInternalServerError, err.Error())
+			var launchErr error
+			if body.Target == "open" {
+				launchErr = openSystemURL(absTarget)
+			} else {
+				launchErr = revealSystemPath(absTarget)
+			}
+			if launchErr != nil {
+				writeDesktopError(w, http.StatusInternalServerError, launchErr.Error())
 				return
 			}
 			writeDesktopJSON(w, http.StatusOK, map[string]any{"ok": true, "opened": absTarget})
@@ -1323,6 +1349,7 @@ func (d *desktopServer) handler() http.Handler {
 	// Same-origin authenticated forwarding to Silo's Snapshot-backed handlers (zero host syscalls on browse/search/detail/HEAD!)
 	serveSnapshotGET := requireAuth(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
 		d.recordBrowserUIClientRequest(r)
+		w.Header().Set("Cache-Control", "no-store")
 		d.srv.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("/api/files/group", serveSnapshotGET)

@@ -486,7 +486,7 @@ input:focus-visible,
 
 .qr-card {
   width: 252px;
-  padding: 16px;
+  padding: 15px;
   border-radius: 14px;
   background: var(--surface-elevated);
   border: 1px solid var(--border);
@@ -552,18 +552,23 @@ input:focus-visible,
 }
 
 .qr-actions {
-  margin-top: 7px;
-  width: 100%;
+  margin-top: 8px;
+  width: 220px;
+  max-width: 100%;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
 }
 
 .qr-action-btn {
   width: 100%;
+  min-width: 0;
   height: 32px;
-  padding: 0 6px;
-  font-size: 11.5px;
+  padding: 0 5px;
+  font-size: 11px;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Windows shorter than 760px: QR shrinks, never below 160px; below that moves into "Show QR" popover */

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -104,6 +105,9 @@ var (
 
 	procGetModuleHandleW            = kernel32.NewProc("GetModuleHandleW")
 	procRtlMoveMemory               = kernel32.NewProc("RtlMoveMemory")
+	procOpenProcess                 = kernel32.NewProc("OpenProcess")
+	procWaitForSingleObject         = kernel32.NewProc("WaitForSingleObject")
+	procCloseHandle                 = kernel32.NewProc("CloseHandle")
 	procShellNotifyIconW            = shell32.NewProc("Shell_NotifyIconW")
 	procSHCreateItemFromParsingName = shell32.NewProc("SHCreateItemFromParsingName")
 
@@ -932,10 +936,16 @@ func siloWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmQuitApp:
 		procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&winNotifyData)))
+		var browserPID uint32
+		if winWebView != nil {
+			syscall.SyscallN(winWebView.vtbl.GetBrowserProcessID, uintptr(unsafe.Pointer(winWebView)), uintptr(unsafe.Pointer(&browserPID)))
+			winWebView = nil
+		}
 		if winController != nil {
 			syscall.SyscallN(winController.vtbl.Close, uintptr(unsafe.Pointer(winController)))
 			winController = nil
 		}
+		waitForWebView2BrowserExit(browserPID)
 		procDestroyWindow.Call(hwnd)
 		return 0
 	case wmDestroy:
@@ -1055,6 +1065,19 @@ func Run(ctx context.Context, launchURL string, cb Callbacks, onExit func()) err
 		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
+}
+
+func waitForWebView2BrowserExit(pid uint32) {
+	if pid == 0 {
+		return
+	}
+	const processSynchronize = 0x00100000
+	h, _, _ := procOpenProcess.Call(processSynchronize, 0, uintptr(pid))
+	if h != 0 {
+		procWaitForSingleObject.Call(h, 2500)
+		procCloseHandle.Call(h)
+	}
+	time.Sleep(150 * time.Millisecond)
 }
 
 func RequestQuit() {

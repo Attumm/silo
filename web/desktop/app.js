@@ -19,6 +19,7 @@
     selectedKey: "",
     previewCollapsed: false,
     applyTimer: null,
+    fastSyncPollTimer: null,
     lastQrSrc: "",
     mediaDarkQuery: window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null
   };
@@ -30,6 +31,7 @@
   function apiFetch(path, opts) {
     var options = opts || {};
     options.credentials = "same-origin";
+    options.cache = "no-store";
     options.headers = Object.assign({ "Content-Type": "application/json" }, options.headers || {});
     return fetch(path, options).then(function (resp) {
       return resp.json().catch(function () { return {}; }).then(function (data) {
@@ -653,8 +655,10 @@
     var hasFolder = Boolean(cfg.baseDir);
 
     if (prevBase !== null && prevBase !== cfg.baseDir) {
+      state.allItems = [];
       state.currentDirs = [];
       state.selectedKey = "";
+      renderExplorer();
     }
 
     applyThemeAttr(cfg.theme || "");
@@ -708,8 +712,9 @@
 
     updateQRImages(st);
 
-    var cycleVal = (st.health && st.health.lastCycle) || 0;
-    var catKey = String(cfg.baseDir || "") + "|" + String(st.stateSeq || 0) + "|" + String(cycleVal);
+    var h = st.health || {};
+    var cycleVal = String(h.updateId || 0) + ":" + String(h.lastCycleNano || h.lastCycle || 0) + ":" + String(h.items || 0);
+    var catKey = String(cfg.baseDir || "") + "|" + String(st.stateSeq || 0) + "|" + cycleVal;
     if (forceCatalogReload || catKey !== state.lastCatalogKey) {
       state.lastCatalogKey = catKey;
       fetchCatalogFromSnapshot();
@@ -720,6 +725,9 @@
 
   function collectConfigDraft() {
     var base = (state.status && state.status.config) ? Object.assign({}, state.status.config) : {};
+    // Ensure legacy pre-Granary-Amber settings don't block indexing with ffprobe sidecar writes or redirect QR to /modern/
+    base.probe = false;
+    base.uiStyle = "/";
     document.querySelectorAll(".toggle-input[data-cap]").forEach(function (inp) {
       base[inp.getAttribute("data-cap")] = Boolean(inp.checked);
     });
@@ -727,6 +735,14 @@
   }
 
   function applyConfig(nextCfg, shouldRun) {
+    var prevBase = (state.status && state.status.config) ? state.status.config.baseDir : "";
+    if (nextCfg && typeof nextCfg.baseDir === "string" && nextCfg.baseDir !== prevBase) {
+      state.allItems = [];
+      state.currentDirs = [];
+      state.selectedKey = "";
+      state.lastCatalogKey = "";
+      renderExplorer();
+    }
     state.starting = Boolean(shouldRun && nextCfg.baseDir);
     if (state.status) renderStatus(state.status, false);
     showError("");
@@ -740,6 +756,18 @@
     }).then(function (st) {
       state.starting = false;
       renderStatus(st, true);
+      // Poll briefly after apply in case a large directory walk finishes asynchronously
+      if (state.fastSyncPollTimer) clearTimeout(state.fastSyncPollTimer);
+      var checksLeft = 8;
+      (function burstPoll() {
+        if (checksLeft-- <= 0) return;
+        state.fastSyncPollTimer = setTimeout(function () {
+          apiFetch("/api/desktop/status").then(function (s2) {
+            renderStatus(s2, false);
+            burstPoll();
+          }).catch(function () {});
+        }, 400);
+      })();
       return st;
     }).catch(function (err) {
       state.starting = false;
@@ -778,8 +806,13 @@
       player.play().catch(function () {});
       return;
     }
-    if (entry.raw && entry.raw.ContentURL) {
-      window.open(entry.raw.ContentURL, "_blank", "noopener");
+    if (entry.relKey) {
+      apiFetch("/api/desktop/open-external", {
+        method: "POST",
+        body: JSON.stringify({ target: "open", relKey: entry.relKey })
+      }).catch(function (err) {
+        showError(err.message);
+      });
     }
   }
 
@@ -970,5 +1003,9 @@
   }
 
   pollStatus();
-  setInterval(pollStatus, 2500);
+  setInterval(pollStatus, 2000);
+  window.addEventListener("focus", pollStatus);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) pollStatus();
+  });
 })();

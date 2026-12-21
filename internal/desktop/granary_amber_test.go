@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Attumm/silo/internal/catalog"
 	"github.com/Attumm/silo/internal/desktop/nativeui"
@@ -239,31 +240,33 @@ func TestGranaryAmber_AuthReadonlyTraversalAndZeroSyscallSnapshot(t *testing.T) 
 		t.Fatalf("Snapshot HEAD /content/ failed: %d", headRec.Code)
 	}
 
-	// Reveal in Finder resolves through Snapshot with zero syscalls, and rejects path traversal!
-	revealOK := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
-		"target": "reveal",
-		"relKey": "/Movies/Solaris.mp4",
-	}, nil)
-	if revealOK.Code != http.StatusOK {
-		t.Fatalf("reveal valid Snapshot key failed: %d %s", revealOK.Code, revealOK.Body.String())
-	}
-
-	for _, badRel := range []string{"../../etc/passwd", "/Movies/../../../etc/passwd", `..\..\Windows\System32`} {
-		revBad := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
-			"target": "reveal",
-			"relKey": badRel,
+	// Reveal in Finder & Open in OS default app resolve through Snapshot with zero syscalls, and reject path traversal!
+	for _, action := range []string{"reveal", "open"} {
+		actOK := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
+			"target": action,
+			"relKey": "/Movies/Solaris.mp4",
 		}, nil)
-		if revBad.Code != http.StatusBadRequest && revBad.Code != http.StatusNotFound {
-			t.Fatalf("reveal traversal %q: got %d, want 400/404", badRel, revBad.Code)
+		if actOK.Code != http.StatusOK {
+			t.Fatalf("%s valid Snapshot key failed: %d %s", action, actOK.Code, actOK.Body.String())
 		}
-	}
 
-	revUnindexed := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
-		"target": "reveal",
-		"relKey": "/unindexed_after_sync.txt",
-	}, nil)
-	if revUnindexed.Code != http.StatusNotFound {
-		t.Fatalf("reveal unindexed file must return 404 from Snapshot without os.Stat, got %d", revUnindexed.Code)
+		for _, badRel := range []string{"../../etc/passwd", "/Movies/../../../etc/passwd", `..\..\Windows\System32`} {
+			actBad := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
+				"target": action,
+				"relKey": badRel,
+			}, nil)
+			if actBad.Code != http.StatusBadRequest && actBad.Code != http.StatusNotFound {
+				t.Fatalf("%s traversal %q: got %d, want 400/404", action, badRel, actBad.Code)
+			}
+		}
+
+		actUnindexed := doReq(http.MethodPost, "/api/desktop/open-external", map[string]string{
+			"target": action,
+			"relKey": "/unindexed_after_sync.txt",
+		}, nil)
+		if actUnindexed.Code != http.StatusNotFound {
+			t.Fatalf("%s unindexed file must return 404 from Snapshot without os.Stat, got %d", action, actUnindexed.Code)
+		}
 	}
 
 	for _, travURL := range []string{"/detail/..%2F..%2Fetc%2Fpasswd", "/content/..%2F..%2Fetc%2Fpasswd"} {
@@ -343,5 +346,183 @@ func TestGranaryAmber_AuthReadonlyTraversalAndZeroSyscallSnapshot(t *testing.T) 
 	}
 	if !foundOpaqueWhite {
 		t.Fatal("expected white pixels in Windows white tray template decode")
+	}
+}
+
+type slowOnceWalkStorage struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *slowOnceWalkStorage) Walk(ctx context.Context) (<-chan *catalog.File, error) {
+	ch := make(chan *catalog.File, 1)
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	go func() {
+		defer close(ch)
+		<-b.release
+		ch <- &catalog.File{Name: "slow_initial_folder.txt", RelPath: "/", Size: 10, ModDate: 1700000000}
+	}()
+	return ch, nil
+}
+func (b *slowOnceWalkStorage) Open(context.Context, *catalog.File) (io.ReadSeekCloser, error) {
+	return nil, errors.New("unused")
+}
+func (b *slowOnceWalkStorage) Put(context.Context, []string, string, io.Reader) (string, []string, error) {
+	return "", nil, errors.New("unused")
+}
+func (b *slowOnceWalkStorage) Create(context.Context, []string, string, io.Reader) (string, []string, error) {
+	return "", nil, errors.New("unused")
+}
+func (b *slowOnceWalkStorage) Delete(context.Context, *catalog.File) error {
+	return errors.New("unused")
+}
+
+func TestGranaryAmber_DesktopFolderSwitchNeverDropsAndServesNoStore(t *testing.T) {
+	t.Setenv("SILO_DESKTOP_NO_OPEN", "1")
+	cfgDir := t.TempDir()
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	dirC := t.TempDir()
+	dirEmpty := t.TempDir()
+
+	if err := os.WriteFile(filepath.Join(dirA, "alpha_only.mp4"), []byte("alpha"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirB, "bravo_only.mp3"), []byte("bravo"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirC, "charlie_only.pdf"), []byte("charlie"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ds, err := newDesktopServer(cfgDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds.controlPort = 45235
+	runCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer ds.stopServer()
+	go ds.syncer.Run(runCtx)
+
+	h := ds.handler()
+	mediaPort := findAvailableDesktopPort(19200, false)
+	runTrue := true
+
+	applyDir := func(targetDir string) DesktopStatusResponse {
+		t.Helper()
+		b, err := json.Marshal(DesktopApplyRequest{
+			DesktopConfig: DesktopConfig{
+				BaseDir:  targetDir,
+				Port:     mediaPort,
+				AllowLAN: false,
+				ReadOnly: true,
+			},
+			Restart: &runTrue,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/desktop/apply", bytes.NewReader(b))
+		req.Host = "127.0.0.1:45235"
+		req.Header.Set("X-Silo-Desktop-Token", ds.token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("apply %s failed: %d %s", targetDir, rec.Code, rec.Body.String())
+		}
+		var st DesktopStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	getFilesBody := func() (string, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/files?orderby=name", nil)
+		req.Host = "127.0.0.1:45235"
+		req.Header.Set("X-Silo-Desktop-Token", ds.token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/files failed: %d", rec.Code)
+		}
+		return rec.Body.String(), rec.Header().Get("Cache-Control")
+	}
+
+	// 1. Apply dirA and verify Cache-Control: no-store on Desktop forwarded /api/files.
+	stA := applyDir(dirA)
+	bodyA, cc := getFilesBody()
+	if !strings.Contains(bodyA, "alpha_only.mp4") || cc != "no-store" {
+		t.Fatalf("expected alpha_only.mp4 with Cache-Control: no-store, got cc=%q body=%s", cc, bodyA)
+	}
+	uidA, _ := stA.Health["updateId"].(float64)
+
+	// 2. Simulate Syncer busy on a slow walk + full 1-slot reqCh when the user switches dirB -> dirC.
+	slowStore := &slowOnceWalkStorage{
+		started: make(chan struct{}, 1),
+		release: make(chan struct{}),
+	}
+	ds.syncer.SetStorage(slowStore)
+	go ds.syncer.Trigger(0)
+	select {
+	case <-slowStore.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for slowOnceWalkStorage to start")
+	}
+	// Occupy the 1-slot reqCh buffer while slowStore is mid-walk, then switch dirB -> dirC!
+	_ = ds.syncer.Trigger(0)
+	close(slowStore.release)
+
+	getStatus := func() DesktopStatusResponse {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/desktop/status", nil)
+		req.Host = "127.0.0.1:45235"
+		req.Header.Set("X-Silo-Desktop-Token", ds.token)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/desktop/status failed: %d", rec.Code)
+		}
+		var st DesktopStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	_ = applyDir(dirB)
+	_ = applyDir(dirC)
+
+	// Wait briefly if retry goroutine completed asynchronously after busy reqCh drained.
+	deadline := time.Now().Add(3 * time.Second)
+	var bodyC string
+	for time.Now().Before(deadline) {
+		bodyC, _ = getFilesBody()
+		if strings.Contains(bodyC, "charlie_only.pdf") && !strings.Contains(bodyC, "bravo_only.mp3") {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if !strings.Contains(bodyC, "charlie_only.pdf") || strings.Contains(bodyC, "bravo_only.mp3") || strings.Contains(bodyC, "alpha_only.mp4") {
+		t.Fatalf("expected dirC files after rapid folder switch without dropping trigger, got: %s", bodyC)
+	}
+	stC := getStatus()
+	uidC, _ := stC.Health["updateId"].(float64)
+
+	// 3. Switch from non-empty dirC to dirEmpty and verify Snapshot updates to [].
+	stEmpty := applyDir(dirEmpty)
+	bodyEmpty, _ := getFilesBody()
+	if strings.TrimSpace(bodyEmpty) != "[]" {
+		t.Fatalf("expected empty [] catalog after switching to empty folder, got: %s", bodyEmpty)
+	}
+	uidEmpty, _ := stEmpty.Health["updateId"].(float64)
+	if !(uidC > uidA && uidEmpty > uidC) {
+		t.Fatalf("expected monotonically increasing updateId across same-second switches: %v -> %v -> %v", uidA, uidC, uidEmpty)
 	}
 }
