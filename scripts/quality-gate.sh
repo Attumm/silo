@@ -210,6 +210,12 @@ echo "[GATE 1E] Granary Amber Desktop UI, Responsive Web UI & Multi-Size Icon Co
 echo "=================================================================="
 python3 scripts/granary_amber_contract.py
 
+echo ""
+echo "=================================================================="
+echo "[GATE 1F] Granary Amber Phase 2: /modern/ Browser Web UI, 2x Screenshots & Hugo Website Contract Gates"
+echo "=================================================================="
+python3 scripts/granary_amber_web_docs_contract.py
+
 if [[ "${SKIP_DOCKER:-0}" == "1" ]]; then
   echo "SKIP_DOCKER=1 set; skipping Docker multi-container + Playwright gates."
   exit 0
