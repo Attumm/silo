@@ -59,7 +59,7 @@ jobs:
         run: bash scripts/build_release.sh "${{ steps.ver.outputs.version }}"
 
       - name: Upload release archives & SHA256SUMS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-release-assets
           path: |
@@ -69,7 +69,7 @@ jobs:
           retention-days: 5
 
       - name: Upload Homebrew & Scoop store manifests artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests
           path: dist/stores/**
@@ -106,7 +106,7 @@ jobs:
           ls -lh dist/desktop-macos/
 
       - name: Upload macOS .dmg artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-desktop-macos
           path: dist/desktop-macos/*.dmg
@@ -134,7 +134,7 @@ jobs:
           ls -lh dist/desktop-lw/
 
       - name: Upload Windows & Linux Desktop artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-desktop-lw
           path: |
@@ -286,7 +286,7 @@ jobs:
           python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
 
       - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests-full
           path: full-stores/**
@@ -355,7 +355,7 @@ jobs:
           python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
 
       - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests-full
           path: full-stores/**

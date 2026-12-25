@@ -47,7 +47,7 @@ jobs:
         env:
           SILO_LINUX_USE_DOCKER: "1"
         run: python3 scripts/e2e_artifacts.py --export-artifacts-dir dist/ci-linux
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gate4-linux-artifacts
           path: dist/ci-linux/**
@@ -74,7 +74,7 @@ jobs:
         env:
           SILO_DESKTOP_LIVE_WINDOW: "1"
         run: python3 scripts/e2e_artifacts.py --skip-docker --export-artifacts-dir dist/ci-macos
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: gate4-macos-dmgs
           path: dist/ci-macos/*.dmg
