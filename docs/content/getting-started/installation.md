@@ -6,29 +6,38 @@ weight: 1
 badge: "Start Here"
 ---
 
-`silo` is available as a **native double-clickable Desktop App** (`~4 MB` `.dmg` / `.exe` / `.AppImage` / `.deb` — zero terminal required) or as a **single ~3.6 MB static CLI executable** for headless servers, NAS boxes, and Docker.
+`silo` is available as a **native double-clickable Desktop App** (`~4–10 MB` `.dmg` / `.exe` / `.AppImage` / `.deb` — zero terminal required) or as a **single ~3.6 MB static CLI executable** for headless servers, NAS boxes, and Docker.
 
-## Native Desktop App (No Terminal Required)
+## Native Desktop App (macOS, Windows & Linux)
 
 Open **[Silo Downloads](../../downloads/)** or **[GitHub Releases](https://github.com/Attumm/silo/releases)** (or click the auto-detected download button on the [Silo Home Page](../../)):
 
-- **macOS (`WKWebView` + Menu-Bar Tray)**: Open `Silo-<version>-macOS-arm64.dmg` (Apple Silicon) or `Silo-<version>-macOS-amd64.dmg` (Intel), drag **`Silo.app`** to **`Applications`**, and double-click to launch.
+- **macOS (`WKWebView` + Menu-Bar Tray, macOS 11+)**:
+  - **Homebrew Cask (recommended — installs `/Applications/Silo.app` ready to open with zero Gatekeeper prompt)**:
+    ```bash
+    brew install --cask attumm/tap/silo
+    ```
+  - **One-line `Silo.app` installer (verifies `SHA-256` & `codesign`, quarantine-free)**:
+    ```bash
+    curl -fsSL https://attumm.github.io/silo/install.sh | sh -s -- --desktop
+    ```
+  - **Direct `.dmg` download**: Open `Silo-<version>-macOS-arm64.dmg` (Apple Silicon) or `Silo-<version>-macOS-amd64.dmg` (Intel) and drag **`Silo.app`** to **`Applications`**. Because builds are ad-hoc signed rather than Apple-notarized, macOS 15 Sequoia requires allowing first launch via **System Settings → Privacy & Security → Open Anyway** (or running `xattr -dr com.apple.quarantine /Applications/Silo.app`).
 - **Windows (`WebView2` + System Tray)**: Double-click `Silo-<version>-Windows-x64.exe` or `Silo-<version>-Windows-arm64.exe` — opens in its own native desktop window and lives in the Windows System Tray when closed.
 - **Linux (`WebKit2GTK` + System Tray)**: Double-click `silo-desktop_<version>_amd64.deb` / `arm64.deb` in Software Center, or double-click the standalone `Silo-<version>-Linux-x86_64.AppImage` / `aarch64.AppImage`.
 
-## macOS & Linux (One-Line Installer)
+## macOS & Linux CLI (One-Line Installer)
 
-Detects your OS and CPU (`arm64` Apple Silicon / Raspberry Pi, `amd64`, or `armv7`), downloads the latest GitHub Release, and verifies its `SHA-256` checksum before installing:
+Detects your OS and CPU (`arm64` Apple Silicon / Raspberry Pi, `amd64`, or `armv7`), downloads the latest GitHub Release, verifies its `SHA-256` checksum, and installs into `/opt/homebrew/bin`, `/usr/local/bin`, or `~/.local/bin`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
+curl -fsSL https://attumm.github.io/silo/install.sh | sh
 ```
 
 To install into `~/.local/bin` without `sudo`, or pin a version:
 
 ```bash
-SILO_VERSION=v1.2.0 INSTALL_DIR="$HOME/.local/bin" \
-  sh -c "$(curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh)"
+SILO_VERSION=v1.2.1 INSTALL_DIR="$HOME/.local/bin" \
+  sh -c "$(curl -fsSL https://attumm.github.io/silo/install.sh)"
 ```
 
 ## Windows, macOS & Linux Direct Downloads
@@ -45,7 +54,8 @@ Download prebuilt `.tar.gz` and `.zip` archives (plus `SHA256SUMS`) directly fro
 # Go 1.24+ toolchain
 CGO_ENABLED=0 go install github.com/Attumm/silo/cmd/silo@latest
 
-# Homebrew (macOS & Linux)
+# Homebrew Desktop App (`Silo.app` on macOS) & CLI (macOS / Linux)
+brew install --cask attumm/tap/silo
 brew install attumm/tap/silo
 ```
 

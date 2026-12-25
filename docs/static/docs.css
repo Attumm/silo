@@ -485,7 +485,7 @@ input:focus-visible,
   display: none;
 }
 
-/* Phone Navigation Sheet (< 600px) */
+/* Phone Navigation Sheet (< 600px) — enforce >= 44x44px touch targets across all visible top-bar controls */
 @media (max-width: 599px) {
   .site-nav-inner {
     padding: 0 16px;
@@ -496,6 +496,19 @@ input:focus-visible,
   .nav-version-chip,
   .nav-search-bar {
     display: none;
+  }
+
+  .nav-icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+  }
+
+  .docs-menu-trigger {
+    min-height: 44px;
+    height: 44px;
+    padding: 0 14px;
   }
 
   .nav-hamburger {
@@ -1162,6 +1175,7 @@ input:focus-visible,
   color: var(--primary);
   text-decoration: underline;
   text-underline-offset: 3px;
+  white-space: nowrap;
 }
 
 .downloads-grid {
@@ -1267,6 +1281,52 @@ input:focus-visible,
   margin: 14px 0 0;
   font-size: 0.78rem;
   color: var(--text-muted);
+}
+
+.dl-macos-helper {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 0.77rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.dl-macos-cmd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.dl-macos-cmd-row code {
+  font-size: 0.73rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dl-mini-copy {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dl-mini-copy:hover {
+  background: var(--surface-hover);
 }
 
 .dl-cli-links {

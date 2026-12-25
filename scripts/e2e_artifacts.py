@@ -681,7 +681,11 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
                 app_dir = mnt_dir / "Silo.app"
                 assert app_dir.is_dir() and (mnt_dir / "Applications").is_symlink(), f"Malformed .dmg layout in {dmg_path.name}"
                 plist = plistlib.loads((app_dir / "Contents" / "Info.plist").read_bytes())
-                want_short_ver = version.split("-")[0] if version and version[0].isdigit() else "1.0.1"
+                want_short_ver = (
+                    version.split("-")[0]
+                    if version and version[0].isdigit()
+                    else (ROOT / "VERSION").read_text(encoding="utf-8").strip().lstrip("v").split("-")[0]
+                )
                 assert plist.get("CFBundleVersion") == version and plist.get("CFBundleShortVersionString") == want_short_ver, (
                     f"Info.plist version mismatch: {plist}"
                 )
@@ -713,6 +717,48 @@ def verify_desktop_artifacts(desk_dir: pathlib.Path, version: str, skip_docker: 
                             dmg_path.name,
                             cmd_prefix=cmd_prefix,
                         )
+                        if arch == host_arch:
+                            # Also verify scripts/install.sh --desktop on a browser-quarantined .dmg copy:
+                            # proves SHA-256 verification, codesign check, quarantine removal, and LaunchServices boot!
+                            rel_stage = pathlib.Path(app_tmp) / "quarantined-release"
+                            app_dest_dir = pathlib.Path(app_tmp) / "InstalledApps"
+                            rel_stage.mkdir(parents=True, exist_ok=True)
+                            q_dmg = rel_stage / dmg_path.name
+                            shutil.copy2(dmg_path, q_dmg)
+                            q_sha = hashlib.sha256(q_dmg.read_bytes()).hexdigest()
+                            (rel_stage / "SHA256SUMS").write_text(f"{q_sha}  {dmg_path.name}\n", encoding="utf-8")
+                            if shutil.which("xattr"):
+                                subprocess.run(
+                                    [
+                                        "xattr", "-w", "com.apple.quarantine",
+                                        "0081;6b297c46;Chrome;00000000-0000-0000-0000-000000000000",
+                                        str(q_dmg),
+                                    ],
+                                    check=True,
+                                )
+                            inst_env = os.environ.copy()
+                            inst_env["SILO_LOCAL_RELEASE_DIR"] = str(rel_stage)
+                            inst_env["SILO_VERSION"] = version
+                            inst_env["INSTALL_APP_DIR"] = str(app_dest_dir)
+                            subprocess.run(
+                                ["sh", str(ROOT / "scripts" / "install.sh"), "--desktop"],
+                                cwd=str(ROOT),
+                                env=inst_env,
+                                check=True,
+                            )
+                            installed_app = app_dest_dir / "Silo.app"
+                            assert installed_app.is_dir(), f"install.sh --desktop did not create {installed_app}"
+                            if shutil.which("xattr"):
+                                x_out = subprocess.run(
+                                    ["xattr", str(installed_app)],
+                                    capture_output=True, text=True, check=True,
+                                ).stdout
+                                assert "com.apple.quarantine" not in x_out, (
+                                    f"install.sh --desktop left com.apple.quarantine on {installed_app}: {x_out}"
+                                )
+                            run_macos_launchservices_open_test(
+                                installed_app, version, f"install.sh --desktop ({dmg_path.name})"
+                            )
             finally:
                 subprocess.run(["hdiutil", "detach", "-force", str(mnt_dir)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 shutil.rmtree(mnt_dir, ignore_errors=True)
@@ -885,6 +931,19 @@ def verify_manifests_and_docs_parity(cli_dir: pathlib.Path, version: str, combin
         assert set(recorded.keys()) == (expected_cli | expected_desk), (
             f"Combined 15-asset SHA256SUMS mismatch: got {sorted(recorded.keys())}"
         )
+        with tempfile.TemporaryDirectory(prefix="silo-full-stores-") as full_st:
+            subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "render_store_manifests.py"), version, str(combined_dir / "SHA256SUMS"), full_st],
+                cwd=str(ROOT),
+                check=True,
+            )
+            cask_rb = pathlib.Path(full_st) / "homebrew" / "Casks" / "silo.rb"
+            assert cask_rb.is_file(), "Expected render_store_manifests.py to render Casks/silo.rb from 15-asset SHA256SUMS"
+            cask_txt = cask_rb.read_text(encoding="utf-8")
+            assert recorded[f"Silo-{version}-macOS-arm64.dmg"] in cask_txt
+            assert recorded[f"Silo-{version}-macOS-amd64.dmg"] in cask_txt
+            if shutil.which("ruby"):
+                subprocess.run(["ruby", "-c", str(cask_rb)], check=True, stdout=subprocess.DEVNULL)
 
     # Validate Homebrew & Scoop manifests
     stores_dir = cli_dir / "stores"
@@ -894,7 +953,11 @@ def verify_manifests_and_docs_parity(cli_dir: pathlib.Path, version: str, combin
         assert rb_files and json_files, f"Missing .rb or .json manifests in {stores_dir}"
         for rb in rb_files:
             txt = rb.read_text(encoding="utf-8")
-            assert recorded[f"silo_{version}_darwin_arm64.tar.gz"] in txt
+            if rb.parent.name == "Casks":
+                assert recorded[f"Silo-{version}-macOS-arm64.dmg"] in txt
+                assert recorded[f"Silo-{version}-macOS-amd64.dmg"] in txt
+            else:
+                assert recorded[f"silo_{version}_darwin_arm64.tar.gz"] in txt
             if shutil.which("ruby"):
                 subprocess.run(["ruby", "-c", str(rb)], check=True, stdout=subprocess.DEVNULL)
         for jf in json_files:

@@ -526,3 +526,128 @@ func TestGranaryAmber_DesktopFolderSwitchNeverDropsAndServesNoStore(t *testing.T
 		t.Fatalf("expected monotonically increasing updateId across same-second switches: %v -> %v -> %v", uidA, uidC, uidEmpty)
 	}
 }
+
+func TestGranaryAmber_DirectPaginationAndSubsonicToggle(t *testing.T) {
+	t.Setenv("SILO_DESKTOP_NO_OPEN", "1")
+	t.Setenv("SILO_DESKTOP_HEADLESS", "1")
+
+	cfgDir := t.TempDir()
+	shareDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(shareDir, "Movies", "SciFi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(shareDir, "Music"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareDir, "readme.txt"), []byte("root-file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareDir, "Movies", "trailer.mp4"), []byte("mp4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareDir, "Movies", "SciFi", "deep.mkv"), []byte("mkv"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shareDir, "Music", "track1.flac"), []byte("flac"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ds, err := newDesktopServer(cfgDir, nil)
+	if err != nil {
+		t.Fatalf("newDesktopServer: %v", err)
+	}
+	defer ds.stopServer()
+	ds.controlPort = 45236
+	h := ds.handler()
+
+	doReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Host = "127.0.0.1:45236"
+		req.Header.Set("X-Silo-Desktop-Token", ds.token)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Desktop HTML exposes the Music / Subsonic toggle (`data-cap="subsonic"`).
+	htmlRec := doReq(http.MethodGet, "/?token="+ds.token, nil)
+	if htmlRec.Code != http.StatusOK || !strings.Contains(htmlRec.Body.String(), `data-cap="subsonic"`) {
+		t.Fatalf("expected desktop index.html to expose data-cap=\"subsonic\" toggle, status=%d", htmlRec.Code)
+	}
+
+	restartFalse := false
+	applyRec := doReq(http.MethodPost, "/api/desktop/apply", DesktopApplyRequest{
+		DesktopConfig: DesktopConfig{
+			BaseDir:  shareDir,
+			Port:     freeLoopbackPort(t),
+			AllowLAN: false,
+			ReadOnly: true,
+			Subsonic: false,
+			WebUI:    boolPtr(true),
+		},
+		Restart: &restartFalse,
+	})
+	if applyRec.Code != http.StatusOK {
+		t.Fatalf("apply failed: %d %s", applyRec.Code, applyRec.Body.String())
+	}
+	if ds.settings.Get("subsonic") != "false" {
+		t.Fatalf("expected Subsonic=false to propagate to settings, got %q", ds.settings.Get("subsonic"))
+	}
+
+	realStore := ds.srv.Store()
+	ds.syncer.SetStorage(realStore)
+	ds.syncer.SyncOnce(context.Background())
+
+	trap := &failOnTouchStorage{t: t}
+	ds.srv.SetStorage(trap)
+	ds.syncer.SetStorage(trap)
+
+	// 2. Root `direct=1` returns ONLY immediate root children (`Movies`, `Music`, `readme.txt`) with accurate ChildCount, zero duplicate folders across 25 randomized map-iteration runs, and 0 syscalls!
+	for attempt := 0; attempt < 25; attempt++ {
+		rootDirect := doReq(http.MethodGet, "/api/files?direct=1&orderby=name&page=1&pagesize=50", nil)
+		if rootDirect.Code != http.StatusOK {
+			t.Fatalf("GET /api/files?direct=1 failed: %d", rootDirect.Code)
+		}
+		var items []catalog.ListFile
+		if err := json.Unmarshal(rootDirect.Body.Bytes(), &items); err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != 3 {
+			t.Fatalf("attempt %d: expected 3 direct root items (Movies, Music, readme.txt) with 0 duplicates, got %d: %+v", attempt, len(items), items)
+		}
+		if !items[0].IsDir || items[0].Name != "Movies" || items[0].ChildCount != 2 {
+			t.Fatalf("attempt %d: expected first direct entry Movies (IsDir=true, ChildCount=2), got %+v", attempt, items[0])
+		}
+		if !items[1].IsDir || items[1].Name != "Music" || items[1].ChildCount != 1 {
+			t.Fatalf("attempt %d: expected second direct entry Music (IsDir=true, ChildCount=1), got %+v", attempt, items[1])
+		}
+		if items[2].IsDir || items[2].Name != "readme.txt" {
+			t.Fatalf("attempt %d: expected third direct entry readme.txt, got %+v", attempt, items[2])
+		}
+	}
+
+	// 3. Subfolder `direct=1&dirs=Movies` returns `SciFi` (ChildCount=1) + `trailer.mp4`, excluding `deep.mkv` until drilled into `SciFi`.
+	moviesDirect := doReq(http.MethodGet, "/api/files?direct=1&dirs=Movies&orderby=name&page=1&pagesize=50", nil)
+	var movieItems []catalog.ListFile
+	if err := json.Unmarshal(moviesDirect.Body.Bytes(), &movieItems); err != nil {
+		t.Fatal(err)
+	}
+	if len(movieItems) != 2 || movieItems[0].Name != "SciFi" || movieItems[0].ChildCount != 1 || movieItems[1].Name != "trailer.mp4" {
+		t.Fatalf("unexpected direct Movies entries: %+v", movieItems)
+	}
+	if trap.calls.Load() != 0 {
+		t.Fatalf("expected 0 Storage calls during direct=1 Snapshot pagination, got %d", trap.calls.Load())
+	}
+}

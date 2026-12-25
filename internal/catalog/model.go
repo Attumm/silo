@@ -125,6 +125,7 @@ type ListFile struct {
 	ViewURL     string
 	VlcURL      string
 	SubtitleURL string
+	ChildCount  int         `json:",omitempty"`
 	Meta        *ShadowMeta `json:",omitempty"`
 }
 

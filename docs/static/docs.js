@@ -7,7 +7,7 @@
 
   var body = document.body;
   var repo = (body && body.getAttribute("data-repo")) || "Attumm/silo";
-  var fallbackVer = ((body && body.getAttribute("data-version")) || "1.2.0").replace(/^v/, "");
+  var fallbackVer = ((body && body.getAttribute("data-version")) || "1.2.1").replace(/^v/, "");
   var downloadsUrl = (body && body.getAttribute("data-downloads-url")) || "/silo/downloads/";
 
   // -------------------------------------------------------------------------
@@ -82,20 +82,56 @@
   });
 
   // Token-color prose shell code blocks & attach accessible Copy buttons
+  // Note: Hugo Chroma wraps lines in <span class="line"><span class="cl">, so guard on data-hl="1", not generic <span>.
   function highlightShellCode(codeEl) {
-    if (!codeEl || codeEl.querySelector("span")) return;
-    var raw = codeEl.textContent || "";
+    if (!codeEl || codeEl.getAttribute("data-hl") === "1") return;
+    var raw = (codeEl.textContent || "").replace(/\n$/, "");
     var lines = raw.split("\n");
     var htmlLines = lines.map(function (ln) {
       var trimmed = ln.trim();
       if (trimmed.indexOf("#") === 0) {
         return '<span class="tok-comment">' + escapeHtml(ln) + "</span>";
       }
-      return escapeHtml(ln)
-        .replace(/^(\s*)(silo|docker\s+run|docker|curl|brew|scoop|go\s+install|vlc|mpv)\b/, '$1<span class="tok-cmd">$2</span>')
-        .replace(/(\s)(--?[a-zA-Z0-9_-]+(?:=[^\s\\]+)?)/g, '$1<span class="tok-flag">$2</span>');
+      var tokens = [];
+      function stash(cls, text) {
+        var idx = tokens.length;
+        tokens.push('<span class="' + cls + '">' + escapeHtml(text) + "</span>");
+        return "\u0000" + idx + "\u0000";
+      }
+      var work = ln;
+      // 1. Trailing inline comments (`  # ...`)
+      var trailingComment = "";
+      var cm = work.match(/(\s+#.*)$/);
+      if (cm) {
+        trailingComment = stash("tok-comment", cm[1]);
+        work = work.slice(0, work.length - cm[1].length);
+      }
+      // 2. Quoted strings ("..." or '...')
+      work = work.replace(/"[^"\n]*"|'[^'\n]*'/g, function (m) {
+        return stash("tok-str", m);
+      });
+      // 3. Leading command or ENV=val prefix + command (including piped `| sh`)
+      work = work.replace(/^(\s*(?:[A-Z_][A-Z0-9_]*=[^\s]+\s+)*)(silo-desktop|silo|docker\s+run|docker|curl|brew|scoop|go\s+install|vlc|mpv|xattr|sh)\b/, function (_, pre, cmd) {
+        return pre + stash("tok-cmd", cmd);
+      });
+      work = work.replace(/(\|\s*)(sh)\b/g, function (_, pipe, cmd) {
+        return pipe + stash("tok-cmd", cmd);
+      });
+      // 4. Flags (`-base`, `--cask`, `-readonly=true`, etc.)
+      work = work.replace(/(^|\s)(--?[a-zA-Z0-9_-]+(?:=[^\s\\\u0000]+)?)/g, function (_, sp, flg) {
+        return sp + stash("tok-flag", flg);
+      });
+      // 5. Bare URLs, paths, and host:port tokens
+      work = work.replace(/(^|\s)((?:https?:\/\/|~\/|\/|\.\.?\/)[^\s\\\u0000]+|\d+\.\d+\.\d+\.\d+(?::\d+)?[^\s\\\u0000]*)/g, function (_, sp, pth) {
+        return sp + stash("tok-str", pth);
+      });
+      var escaped = escapeHtml(work + trailingComment);
+      return escaped.replace(/\u0000(\d+)\u0000/g, function (_, n) {
+        return tokens[Number(n)] || "";
+      });
     });
     codeEl.innerHTML = htmlLines.join("\n");
+    codeEl.setAttribute("data-hl", "1");
   }
 
   function escapeHtml(s) {
@@ -147,6 +183,12 @@
       copyWithFeedback(btn, txt);
     });
     pre.appendChild(btn);
+  });
+
+  document.querySelectorAll("[data-copy-cmd]").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      copyWithFeedback(btn, btn.getAttribute("data-copy-cmd") || "");
+    });
   });
 
   // -------------------------------------------------------------------------
@@ -255,6 +297,7 @@
   var releaseState = {
     tag: "v" + fallbackVer,
     ver: fallbackVer,
+    publishedLabel: "",
     assetsByName: {}
   };
 
@@ -366,6 +409,8 @@
 
       var relNotes = document.getElementById("releaseNotesLink");
       if (relNotes) relNotes.href = "https://github.com/" + repo + "/releases/tag/" + releaseState.tag;
+      var relDate = document.getElementById("releaseDateText");
+      if (relDate && releaseState.publishedLabel) relDate.textContent = "Released " + releaseState.publishedLabel;
       var srcTar = document.getElementById("sourceTarballLink");
       if (srcTar) srcTar.href = "https://github.com/" + repo + "/archive/refs/tags/" + releaseState.tag + ".tar.gz";
       var goInst = document.getElementById("goInstallSnippet");
@@ -411,7 +456,14 @@
         map[a.name] = a.browser_download_url;
       }
     });
-    releaseState = { tag: tag, ver: ver, assetsByName: map };
+    var pubLabel = "";
+    if (chosen.published_at) {
+      var pd = new Date(chosen.published_at);
+      if (!isNaN(pd.getTime())) {
+        pubLabel = pd.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+      }
+    }
+    releaseState = { tag: tag, ver: ver, publishedLabel: pubLabel, assetsByName: map };
     renderDownloadSurfaces();
   }
 

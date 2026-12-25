@@ -273,7 +273,7 @@ jobs:
           name: silo-desktop-lw
           path: release-assets
 
-      - name: Regenerate combined SHA256SUMS & verify all 15 release assets match docs.js
+      - name: Regenerate combined SHA256SUMS, render Formula + Cask manifests & verify all 15 release assets match docs.js
         run: |
           cd release-assets
           rm -f SHA256SUMS
@@ -283,6 +283,15 @@ jobs:
           python3 scripts/e2e_artifacts.py \
             --version "${{ needs.build-binaries.outputs.version }}" \
             --verify-combined-dir release-assets
+          python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
+
+      - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-store-manifests-full
+          path: full-stores/**
+          if-no-files-found: error
+          retention-days: 5
 
       - name: Generate SLSA Build Provenance Attestations
         uses: actions/attest-build-provenance@v4
@@ -333,7 +342,7 @@ jobs:
           name: silo-desktop-lw
           path: release-assets
 
-      - name: Regenerate combined SHA256SUMS & verify all 15 release assets match docs.js
+      - name: Regenerate combined SHA256SUMS, render Formula + Cask manifests & verify all 15 release assets match docs.js
         run: |
           cd release-assets
           rm -f SHA256SUMS
@@ -343,6 +352,15 @@ jobs:
           python3 scripts/e2e_artifacts.py \
             --version "${{ needs.build-binaries.outputs.version }}" \
             --verify-combined-dir release-assets
+          python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
+
+      - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: silo-store-manifests-full
+          path: full-stores/**
+          if-no-files-found: error
+          retention-days: 5
 
       - name: Upsert rolling nightly GitHub Pre-Release
         env:
@@ -448,29 +466,32 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Download rendered store manifests
+      - name: Download rendered store manifests (Formula + Cask + Scoop)
         uses: actions/download-artifact@v4
         with:
-          name: silo-store-manifests
+          name: silo-store-manifests-full
           path: stores
 
-      - name: Publish Homebrew Formula to Attumm/homebrew-tap (when HOMEBREW_TAP_TOKEN is set)
+      - name: Publish Homebrew Formula & Cask to Attumm/homebrew-tap (when HOMEBREW_TAP_TOKEN is set)
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VER: ${{ needs.build-binaries.outputs.version }}
           OWNER: ${{ github.repository_owner }}
         run: |
           if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
-            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic push to ${OWNER}/homebrew-tap (Formula/silo.rb attached in workflow artifact)."
+            echo "HOMEBREW_TAP_TOKEN not set; skipping automatic push to ${OWNER}/homebrew-tap (Formula/silo.rb + Casks/silo.rb attached in workflow artifact)."
             exit 0
           fi
           git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/${OWNER}/homebrew-tap.git" /tmp/homebrew-tap
-          mkdir -p /tmp/homebrew-tap/Formula
-          cp stores/homebrew/silo.rb /tmp/homebrew-tap/Formula/silo.rb
+          mkdir -p /tmp/homebrew-tap/Formula /tmp/homebrew-tap/Casks
+          cp stores/homebrew/Formula/silo.rb /tmp/homebrew-tap/Formula/silo.rb
+          if [[ -f stores/homebrew/Casks/silo.rb ]]; then
+            cp stores/homebrew/Casks/silo.rb /tmp/homebrew-tap/Casks/silo.rb
+          fi
           cd /tmp/homebrew-tap
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/silo.rb
+          git add Formula/silo.rb Casks/silo.rb
           if ! git diff --cached --quiet; then
             git commit -m "silo ${VER}"
             git push

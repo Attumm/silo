@@ -14,6 +14,9 @@ fi
 RAW_VER="${DOCS_VERSION:-$(tr -d '[:space:]' < VERSION)}"
 export HUGO_SILO_VERSION="${RAW_VER#v}"
 
+cp "$ROOT/scripts/install.sh" "$ROOT/docs/static/install.sh"
+chmod 0755 "$ROOT/scripts/install.sh" "$ROOT/docs/static/install.sh"
+
 OUT_DIR="$ROOT/docs/build/html"
 rm -rf "$OUT_DIR"
 
