@@ -64,7 +64,7 @@ jobs:
 
   artifact-gate-macos:
     name: "Gate 4 (macOS): Native .dmg + Silo.app WKWebView/Cocoa Verification & Unpacked CLI CUJs"
-    runs-on: macos-latest
+    runs-on: macos-15
     needs: go-gate
     steps:
       - uses: actions/checkout@v7
