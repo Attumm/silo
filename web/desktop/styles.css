@@ -409,8 +409,8 @@ input:focus-visible,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 29px;
-  padding: 2px 2px;
+  min-height: 27px;
+  padding: 1px 2px;
   border-radius: 8px;
   cursor: pointer;
 }
@@ -571,15 +571,15 @@ input:focus-visible,
   text-overflow: ellipsis;
 }
 
-/* Windows shorter than 760px: QR shrinks, never below 160px; below that moves into "Show QR" popover */
-@media (max-height: 759px) and (min-height: 680px) {
+/* Windows shorter than 780px: QR shrinks, never below 160px; below that moves into "Show QR" popover */
+@media (max-height: 779px) and (min-height: 700px) {
   .qr-box {
-    width: clamp(160px, calc(100vh - 520px), 220px);
-    height: clamp(160px, calc(100vh - 520px), 220px);
+    width: clamp(160px, calc(100vh - 548px), 220px);
+    height: clamp(160px, calc(100vh - 548px), 220px);
   }
 }
 
-@media (max-height: 679px) {
+@media (max-height: 699px) {
   .qr-box {
     display: none;
   }
@@ -875,7 +875,7 @@ input:focus-visible,
 }
 
 .col-name {
-  width: 48%;
+  width: 42%;
 }
 
 .col-kind {
@@ -883,11 +883,11 @@ input:focus-visible,
 }
 
 .col-size {
-  width: 16%;
+  width: 18%;
 }
 
 .col-modified {
-  width: 20%;
+  width: 24%;
 }
 
 .col-sort-btn {
@@ -938,8 +938,8 @@ input:focus-visible,
 }
 
 .explorer-table td {
-  padding: 0 14px;
-  font-size: 13.5px;
+  padding: 0 11px;
+  font-size: 13px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;

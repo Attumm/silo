@@ -8,9 +8,9 @@
       <p class="downloads-sub">
         <span data-live-version>v{{ $ver }}</span>
         <span aria-hidden="true"> · </span>
-        <span>Released Dec 2026</span>
+        <span id="releaseDateText">Released Dec 2026</span>
         <span aria-hidden="true"> · </span>
-        <a class="downloads-rel-link" id="releaseNotesLink" href="{{ $repo }}/releases/tag/v{{ $ver }}" target="_blank" rel="noopener">Release notes →</a>
+        <a class="downloads-rel-link" id="releaseNotesLink" href="{{ $repo }}/releases/tag/v{{ $ver }}" target="_blank" rel="noopener">Release notes&nbsp;→</a>
       </p>
     </header>
 
@@ -39,6 +39,14 @@
           </a>
         </div>
         <p class="dl-card-foot"><span data-live-version>v{{ $ver }}</span> · Native WKWebView + Menu Bar</p>
+        <div class="dl-macos-helper">
+          <div><strong>macOS 15+ (no Gatekeeper prompt):</strong></div>
+          <div class="dl-macos-cmd-row">
+            <code>brew install --cask attumm/tap/silo</code>
+            <button type="button" class="dl-mini-copy" data-copy-cmd="brew install --cask attumm/tap/silo" aria-live="polite">Copy</button>
+          </div>
+          <div style="margin-top:6px;">Or for a downloaded <code>.dmg</code>: allow in <strong>Privacy &amp; Security → Open Anyway</strong>, or run <code>xattr -dr com.apple.quarantine /Applications/Silo.app</code>.</div>
+        </div>
       </article>
 
       <!-- 2. Windows -->

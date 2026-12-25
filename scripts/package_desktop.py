@@ -27,6 +27,16 @@ import tempfile
 import zlib
 
 FIXED_MTIME = 1767225600
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def repo_base_version() -> str:
+    ver_file = REPO_ROOT / "VERSION"
+    if ver_file.is_file():
+        v = ver_file.read_text(encoding="utf-8").strip().lstrip("v")
+        if v and v[0].isdigit():
+            return v.split("-")[0]
+    return "1.2.1"
 
 ICNS_SIZES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),    # 16x16 (hand-pixeled design/icon/icon-16.png, byte-identical)
@@ -179,7 +189,7 @@ def make_windows_coff_rsrc_syso(arch: str, png_map: dict[int, bytes]) -> bytes:
 
 
 def make_macos_info_plist(version: str) -> bytes:
-    clean_ver = version.split("-")[0] if version and version[0].isdigit() else "1.2.0"
+    clean_ver = version.split("-")[0] if version and version[0].isdigit() else repo_base_version()
     return f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -261,11 +271,21 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
         )
         exe_out.chmod(0o755)
 
+        sign_id = os.environ.get("APPLE_SIGN_IDENTITY", "").strip()
         if shutil.which("codesign"):
-            subprocess.run(
-                ["codesign", "--force", "--deep", "--sign", "-", str(dmg_root / "Silo.app")],
-                check=True,
-            )
+            if sign_id:
+                subprocess.run(
+                    [
+                        "codesign", "--force", "--deep", "--options", "runtime",
+                        "--timestamp", "--sign", sign_id, str(dmg_root / "Silo.app"),
+                    ],
+                    check=True,
+                )
+            else:
+                subprocess.run(
+                    ["codesign", "--force", "--deep", "--sign", "-", str(dmg_root / "Silo.app")],
+                    check=True,
+                )
 
         # Also copy unpacked Silo.app for instant local inspection on host arch
         host_arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"
@@ -290,6 +310,24 @@ def build_macos_dmgs(root: pathlib.Path, out_dir: pathlib.Path, staging: pathlib
             check=True,
             stdout=subprocess.DEVNULL,
         )
+        if sign_id and shutil.which("codesign"):
+            subprocess.run(
+                ["codesign", "--force", "--timestamp", "--sign", sign_id, str(dmg_out)],
+                check=True,
+            )
+            notary_key = os.environ.get("APPLE_NOTARY_KEY_PATH", "").strip()
+            notary_kid = os.environ.get("APPLE_NOTARY_KEY_ID", "").strip()
+            notary_iss = os.environ.get("APPLE_NOTARY_ISSUER_ID", "").strip()
+            if notary_key and notary_kid and notary_iss and shutil.which("xcrun"):
+                subprocess.run(
+                    [
+                        "xcrun", "notarytool", "submit", str(dmg_out),
+                        "--key", notary_key, "--key-id", notary_kid,
+                        "--issuer", notary_iss, "--wait",
+                    ],
+                    check=True,
+                )
+                subprocess.run(["xcrun", "stapler", "staple", str(dmg_out)], check=True)
 
 
 def build_windows_exes(root: pathlib.Path, out_dir: pathlib.Path, version: str, png_map: dict[int, bytes]) -> None:
@@ -380,7 +418,7 @@ def write_debian_package(
     svg_bytes: bytes,
     png_map: dict[int, bytes],
 ) -> None:
-    deb_ver = version if version and version[0].isdigit() else f"1.2.0~{version}"
+    deb_ver = version if version and version[0].isdigit() else f"{repo_base_version()}~{version}"
     icon_total = len(svg_bytes) + sum(len(png_map[sz]) for sz in HICOLOR_SIZES)
     installed_kb = max(1, (len(bin_bytes) + icon_total) // 1024)
     control = f"""Package: silo-desktop

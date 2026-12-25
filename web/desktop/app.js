@@ -51,6 +51,14 @@
     return parts[parts.length - 1] || trimmed;
   }
 
+  function prettyHomePath(p) {
+    if (!p) return "";
+    var s = String(p);
+    var m = s.match(/^\/(?:Users|home)\/[^/]+(\/.*)?$/);
+    if (m) return "~" + (m[1] || "");
+    return s;
+  }
+
   function truncateMiddle(str, maxLen) {
     if (!str || str.length <= maxLen) return str || "";
     var keep = Math.max(6, Math.floor((maxLen - 1) / 2));
@@ -225,6 +233,7 @@
     var enriched = direct.map(function (it) {
       var cls = classifyItem(it);
       var key = itemRelKey(it);
+      var explicitCount = typeof it.ChildCount === "number" && it.ChildCount > 0 ? it.ChildCount : (childCounts[key] || 0);
       return {
         raw: it,
         relKey: key,
@@ -234,7 +243,7 @@
         kind: cls.kind,
         sizeNum: it.IsDir ? -1 : parseInt(String(it.SizeBytes || "0"), 10) || 0,
         modDate: Number(it.ModDate || 0),
-        childCount: it.IsDir ? (childCounts[key] || 0) : 0
+        childCount: it.IsDir ? explicitCount : 0
       };
     });
 
@@ -273,7 +282,7 @@
       if (state.currentDirs.length === 0) return;
       state.currentDirs = [];
       state.selectedKey = "";
-      renderExplorer();
+      fetchCatalogFromSnapshot();
     });
     nav.appendChild(rootBtn);
 
@@ -293,7 +302,7 @@
         if (isLast) return;
         state.currentDirs = state.currentDirs.slice(0, idx + 1);
         state.selectedKey = "";
-        renderExplorer();
+        fetchCatalogFromSnapshot();
       });
       nav.appendChild(btn);
     });
@@ -332,7 +341,7 @@
   function openFolderEntry(entry) {
     state.currentDirs = state.currentDirs.concat([entry.name]);
     state.selectedKey = "";
-    renderExplorer();
+    fetchCatalogFromSnapshot();
   }
 
   function selectEntry(entry, focusPreview) {
@@ -615,7 +624,20 @@
       renderExplorer();
       return Promise.resolve();
     }
-    return apiFetch("/api/files?orderby=name").then(function (items) {
+    var params = new URLSearchParams();
+    params.set("orderby", "name");
+    params.set("page", "1");
+    params.set("pagesize", "500");
+    state.currentDirs.forEach(function (seg) {
+      params.append("dirs", seg);
+    });
+    var q = state.searchQuery.trim();
+    if (q) {
+      params.set("q", q);
+    } else {
+      params.set("direct", "1");
+    }
+    return apiFetch("/api/files?" + params.toString()).then(function (items) {
       state.allItems = Array.isArray(items) ? items : [];
       renderExplorer();
     }).catch(function () {});
@@ -671,7 +693,7 @@
     // Selected path (monospace, middle-truncated, full path in tooltip)
     var pathEl = $("selectedFolderPath");
     if (hasFolder) {
-      pathEl.textContent = truncateMiddle(cfg.baseDir, 30);
+      pathEl.textContent = truncateMiddle(prettyHomePath(cfg.baseDir), 30);
       pathEl.title = cfg.baseDir;
     } else {
       pathEl.textContent = "No folder selected";
@@ -701,7 +723,7 @@
       var key = inp.getAttribute("data-cap");
       var val = cfg[key];
       if (val === undefined || val === null) {
-        val = (key === "webUi" || key === "rss" || key === "opds");
+        val = (key === "webUi" || key === "subsonic" || key === "rss" || key === "opds");
       }
       inp.checked = hasFolder ? Boolean(val) : false;
       inp.disabled = !hasFolder;
@@ -880,9 +902,13 @@
   $("railQrBtn").addEventListener("click", function () { toggleQrPopover(); });
   $("closeQrPopoverBtn").addEventListener("click", function () { toggleQrPopover(false); });
 
+  var searchFetchTimer = null;
   $("searchInput").addEventListener("input", function (e) {
     state.searchQuery = e.target.value || "";
-    renderExplorer();
+    clearTimeout(searchFetchTimer);
+    searchFetchTimer = setTimeout(function () {
+      fetchCatalogFromSnapshot();
+    }, 100);
   });
 
   $("gridViewBtn").addEventListener("click", function () {

@@ -898,7 +898,10 @@ func (d *desktopServer) buildStatus() DesktopStatusResponse {
 	lastErr := d.lastError
 	d.mu.Unlock()
 
-	lanIP := detectPrimaryLANIP()
+	lanIP := strings.TrimSpace(os.Getenv("SILO_DESKTOP_LAN_IP"))
+	if lanIP == "" {
+		lanIP = detectPrimaryLANIP()
+	}
 	serverURL := fmt.Sprintf("http://127.0.0.1:%d", cfg.Port)
 	lanURL := ""
 	if cfg.AllowLAN && lanIP != "" {

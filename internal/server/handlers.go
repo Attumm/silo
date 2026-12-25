@@ -239,8 +239,26 @@ func (s *Server) handleParameters(w http.ResponseWriter, r *http.Request) []cata
 		listItems = catalog.FilterDirs(listItems, dirs)
 	}
 
+	if q.Get("direct") == "1" && searchQ == "" && (mediaType == "" || mediaType == "all") && !filterGiven && !typeAheadGiven {
+		listItems = directChildrenOf(listItems, dirs)
+	}
+
 	if orderByGiven {
 		catalog.SortBy(listItems, orderby[0])
+		if q.Get("direct") == "1" {
+			dirsFirst := make([]catalog.ListFile, 0, len(listItems))
+			for _, it := range listItems {
+				if it.IsDir {
+					dirsFirst = append(dirsFirst, it)
+				}
+			}
+			for _, it := range listItems {
+				if !it.IsDir {
+					dirsFirst = append(dirsFirst, it)
+				}
+			}
+			listItems = dirsFirst
+		}
 	}
 
 	w.Header().Set("Total-Items", strconv.Itoa(len(listItems)))
@@ -264,6 +282,69 @@ func (s *Server) handleParameters(w http.ResponseWriter, r *http.Request) []cata
 		}
 	}
 	return listItems
+}
+
+func directChildrenOf(items []catalog.ListFile, cur []string) []catalog.ListFile {
+	depth := len(cur)
+	direct := make([]catalog.ListFile, 0, 64)
+	haveDir := make(map[string]int)
+	childFiles := make(map[string]int)
+	childSubdirs := make(map[string]map[string]struct{})
+
+	for _, it := range items {
+		d := it.Directories
+		if len(d) < depth || !catalog.SubDir(d, cur) {
+			continue
+		}
+		if len(d) == depth {
+			if it.IsDir {
+				if existingIdx, ok := haveDir[it.Name]; ok {
+					if it.ModDate < direct[existingIdx].ModDate {
+						it.ModDate = direct[existingIdx].ModDate
+					}
+					direct[existingIdx] = it
+					continue
+				}
+				haveDir[it.Name] = len(direct)
+			}
+			direct = append(direct, it)
+			continue
+		}
+		subName := d[depth]
+		if _, ok := haveDir[subName]; !ok {
+			curCopy := make([]string, depth)
+			copy(curCopy, cur)
+			haveDir[subName] = len(direct)
+			direct = append(direct, catalog.ListFile{
+				Name:        subName,
+				ModDate:     it.ModDate,
+				SizeBytes:   "0",
+				IsDir:       true,
+				Directories: curCopy,
+			})
+		} else if it.ModDate > direct[haveDir[subName]].ModDate {
+			direct[haveDir[subName]].ModDate = it.ModDate
+		}
+		if len(d) == depth+1 && !it.IsDir {
+			childFiles[subName]++
+		} else {
+			childSub := it.Name
+			if len(d) > depth+1 {
+				childSub = d[depth+1]
+			}
+			m := childSubdirs[subName]
+			if m == nil {
+				m = make(map[string]struct{})
+				childSubdirs[subName] = m
+			}
+			m[childSub] = struct{}{}
+		}
+	}
+
+	for name, idx := range haveDir {
+		direct[idx].ChildCount = childFiles[name] + len(childSubdirs[name])
+	}
+	return direct
 }
 
 func pageOf(items []catalog.ListFile, page, pageSize int) []catalog.ListFile {

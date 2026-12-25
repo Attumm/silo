@@ -32,13 +32,21 @@ Silo indexes your files into memory in the background, so browsing, searching an
 * **Plays in the browser**: seekable video, automatic subtitles (`.srt` converted on the fly), and optional `.mkv` remuxing.
 * **Local folders or S3**: serve from disk, or put a fast cached front on AWS S3, Cloudflare R2, MinIO or Garage.
 * **No database**: titles, tags and album art come from your files (or small sidecar files next to them).
-* **One static binary (or ~4 MB desktop app)**: native macOS (`.dmg`), Windows (`.exe`), and Linux (`.AppImage` / `.deb`) desktop app with built-in file explorer, preview pane, Wi-Fi QR card, and menu-bar/tray icon, plus static CLI binaries and Docker. Zero Go dependencies, zero npm, zero Electron.
+* **One static binary (or compact native desktop app)**: native macOS (`.dmg`), Windows (`.exe`), and Linux (`.AppImage` / `.deb`) desktop app (`~4–10 MB`) with built-in file explorer, preview pane, Wi-Fi QR card, and menu-bar/tray icon, plus ~3.6 MB static CLI binaries and Docker. Zero Go dependencies, zero npm, zero Electron.
 
 ## Quick start
 
-**Desktop App (no terminal required)**
+**Desktop App**
 
-Download the ~4 MB native app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.0`)](https://github.com/Attumm/silo/releases/tag/v1.2.0) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.1`)](https://github.com/Attumm/silo/releases/tag/v1.2.1) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+
+On **macOS**, you can also install **`Silo.app`** directly via Homebrew Cask (or our SHA-256 verified installer) to open immediately on macOS 15+ without a Gatekeeper prompt:
+```bash
+brew install --cask attumm/tap/silo
+# or without Homebrew:
+curl -fsSL https://attumm.github.io/silo/install.sh | sh -s -- --desktop
+```
+*(If opening a browser-downloaded `.dmg` directly on macOS 15 Sequoia, allow first launch in **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Silo.app`.)*
 
 **Docker**
 ```bash
@@ -47,9 +55,9 @@ docker run -d --name silo -p 8000:8000 \
   ghcr.io/attumm/silo:latest -readonly=true
 ```
 
-**macOS & Linux**
+**macOS & Linux CLI**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Attumm/silo/main/scripts/install.sh | sh
+curl -fsSL https://attumm.github.io/silo/install.sh | sh
 silo -base ~/Videos -readonly=true
 ```
 

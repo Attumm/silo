@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render Homebrew Formula (silo.rb) and Windows Scoop Manifest (silo.json) from SHA256SUMS."""
+"""Render Homebrew Formula (Formula/silo.rb), Homebrew Cask (Casks/silo.rb), and Windows Scoop Manifest (silo.json) from SHA256SUMS."""
 
 import json
 import pathlib
@@ -36,9 +36,10 @@ def main() -> None:
             raise KeyError(f"missing {fname} in SHA256SUMS")
         return sums[fname]
 
-    # 1. Homebrew Tap Formula (Formula/silo.rb)
+    # 1. Homebrew Tap Formula (Formula/silo.rb + legacy homebrew/silo.rb)
     brew_dir = out_dir / "homebrew"
-    brew_dir.mkdir(parents=True, exist_ok=True)
+    formula_dir = brew_dir / "Formula"
+    formula_dir.mkdir(parents=True, exist_ok=True)
     formula = f'''class Silo < Formula
   desc "Zero-dependency Go storage and multi-protocol media server"
   homepage "{repo_url}"
@@ -75,8 +76,45 @@ def main() -> None:
 end
 '''
     (brew_dir / "silo.rb").write_text(formula, encoding="utf-8")
+    (formula_dir / "silo.rb").write_text(formula, encoding="utf-8")
 
-    # 2. Windows Scoop Bucket Manifest (bucket/silo.json)
+    # 2. Homebrew Tap Desktop Cask (Casks/silo.rb) when macOS .dmg checksums are available
+    dmg_arm = f"Silo-{version}-macOS-arm64.dmg"
+    dmg_amd = f"Silo-{version}-macOS-amd64.dmg"
+    if dmg_arm in sums and dmg_amd in sums:
+        casks_dir = brew_dir / "Casks"
+        casks_dir.mkdir(parents=True, exist_ok=True)
+        cask = f'''cask "silo" do
+  arch arm: "arm64", intel: "amd64"
+
+  version "{version}"
+  sha256 arm:   "{sums[dmg_arm]}",
+         intel: "{sums[dmg_amd]}"
+
+  url "{dl_base}/Silo-#{{version}}-macOS-#{{arch}}.dmg"
+  name "Silo"
+  desc "Native desktop file and media server for Smart TV, phone, music, e-readers, and WebDAV"
+  homepage "https://attumm.github.io/silo/"
+
+  depends_on macos: ">= :big_sur"
+
+  app "Silo.app"
+
+  postflight do
+    system_command "/usr/bin/xattr",
+                   args: ["-dr", "com.apple.quarantine", "#{{appdir}}/Silo.app"],
+                   sudo: false
+  end
+
+  zap trash: [
+    "~/Library/Application Support/silo",
+    "~/Library/Preferences/io.github.attumm.silo.desktop.plist",
+  ]
+end
+'''
+        (casks_dir / "silo.rb").write_text(cask, encoding="utf-8")
+
+    # 3. Windows Scoop Bucket Manifest (bucket/silo.json)
     scoop_dir = out_dir / "scoop"
     scoop_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
