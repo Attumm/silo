@@ -96,14 +96,14 @@ end
   desc "Native desktop file and media server for Smart TV, phone, music, e-readers, and WebDAV"
   homepage "https://attumm.github.io/silo/"
 
-  depends_on macos: ">= :big_sur"
+  depends_on macos: :big_sur
 
   app "Silo.app"
 
-  postflight do
-    system_command "/usr/bin/xattr",
-                   args: ["-dr", "com.apple.quarantine", "#{{appdir}}/Silo.app"],
-                   sudo: false
+  postflight_steps do
+    run "/usr/bin/xattr",
+        args: ["-dr", "com.apple.quarantine", "{{{{appdir}}}}/Silo.app"],
+        must_succeed: false
   end
 
   zap trash: [

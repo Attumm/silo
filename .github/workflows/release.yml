@@ -12,6 +12,10 @@ on:
       - "v*-pre-release"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -79,7 +83,7 @@ jobs:
   build-desktop-macos:
     name: "Build Native macOS Desktop Disk Images (.dmg: WKWebView + Menu-Bar Tray)"
     needs: [build-binaries]
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - name: Checkout
         uses: actions/checkout@v7

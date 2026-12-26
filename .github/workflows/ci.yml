@@ -2,9 +2,17 @@ name: Quality Gate
 
 on:
   push:
-    branches: ["**"]
+    branches:
+      - main
+      - "v*-pre-release"
   pull_request:
-    branches: ["**"]
+    branches:
+      - main
+      - "v*-pre-release"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -56,7 +64,7 @@ jobs:
 
   artifact-gate-macos:
     name: "Gate 4 (macOS): Native .dmg + Silo.app WKWebView/Cocoa Verification & Unpacked CLI CUJs"
-    runs-on: macos-latest
+    runs-on: macos-15
     needs: go-gate
     steps:
       - uses: actions/checkout@v7
