@@ -38,7 +38,7 @@ Silo indexes your files into memory in the background, so browsing, searching an
 
 **Desktop App**
 
-Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.1`)](https://github.com/Attumm/silo/releases/tag/v1.2.1) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.2`)](https://github.com/Attumm/silo/releases/tag/v1.2.2) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
 
 On **macOS**, you can also install **`Silo.app`** directly via **[Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap)** (or our SHA-256 verified installer) to open immediately on macOS 15+ without a Gatekeeper prompt:
 ```bash
