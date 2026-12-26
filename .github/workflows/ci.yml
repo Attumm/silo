@@ -111,11 +111,11 @@ jobs:
     needs: [artifact-gate-linux, artifact-gate-macos]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: gate4-linux-artifacts
           path: prebuilt
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: gate4-macos-dmgs
           path: prebuilt
@@ -139,11 +139,11 @@ jobs:
     needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-macos-15-install, artifact-gate-windows]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: gate4-linux-artifacts
           path: combined-e2e
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: gate4-macos-dmgs
           path: combined-e2e
