@@ -57,13 +57,23 @@ docker run -d --name silo -p 8000:8000 \
 
 **macOS & Linux CLI**
 ```bash
+# Homebrew (macOS & Linux)
+brew install attumm/tap/silo
+
+# Or one-line SHA-256 verified installer
 curl -fsSL https://attumm.github.io/silo/install.sh | sh
 silo -base ~/Videos -readonly=true
 ```
 
+**Windows CLI (Scoop)**
+```powershell
+scoop bucket add attumm https://github.com/Attumm/scoop-bucket
+scoop install silo
+```
+
 Then open **http://localhost:8000/modern/** — your folder, browsable, searchable and playable.
 
-> Windows, ARM, Go toolchain and the `ffmpeg` image: see [Installation](https://attumm.github.io/silo/getting-started/installation/), or grab a binary from [Releases](https://github.com/Attumm/silo/releases).
+> Direct `.tar.gz`/`.zip` archives, ARM, Go toolchain and the `ffmpeg` image: see [Installation](https://attumm.github.io/silo/getting-started/installation/), or grab a binary from [Releases](https://github.com/Attumm/silo/releases).
 
 ---
 
