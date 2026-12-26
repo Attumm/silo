@@ -63,7 +63,7 @@ jobs:
         run: bash scripts/build_release.sh "${{ steps.ver.outputs.version }}"
 
       - name: Upload release archives & SHA256SUMS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-release-assets
           path: |
@@ -73,7 +73,7 @@ jobs:
           retention-days: 5
 
       - name: Upload Homebrew & Scoop store manifests artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests
           path: dist/stores/**
@@ -110,7 +110,7 @@ jobs:
           ls -lh dist/desktop-macos/
 
       - name: Upload macOS .dmg artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-desktop-macos
           path: dist/desktop-macos/*.dmg
@@ -138,7 +138,7 @@ jobs:
           ls -lh dist/desktop-lw/
 
       - name: Upload Windows & Linux Desktop artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-desktop-lw
           path: |
@@ -157,19 +157,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download built CLI archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: prebuilt/cli
 
       - name: Download built macOS .dmg installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-macos
           path: prebuilt/desktop
 
       - name: Download built Windows & Linux Desktop installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: prebuilt/desktop
@@ -202,13 +202,13 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Download built CLI archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: prebuilt/cli
 
       - name: Download built Linux & Windows Desktop installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: prebuilt/desktop
@@ -230,13 +230,13 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download built CLI archives
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: prebuilt/cli
 
       - name: Download built Windows & Linux Desktop installers
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: prebuilt/desktop
@@ -260,19 +260,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download CLI release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: release-assets
 
       - name: Download macOS Desktop .dmg assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-macos
           path: release-assets
 
       - name: Download Windows & Linux Desktop assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: release-assets
@@ -290,7 +290,7 @@ jobs:
           python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
 
       - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests-full
           path: full-stores/**
@@ -329,19 +329,19 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Download CLI release assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-release-assets
           path: release-assets
 
       - name: Download macOS Desktop .dmg assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-macos
           path: release-assets
 
       - name: Download Windows & Linux Desktop assets
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-desktop-lw
           path: release-assets
@@ -359,7 +359,7 @@ jobs:
           python3 scripts/render_store_manifests.py "${{ needs.build-binaries.outputs.version }}" release-assets/SHA256SUMS full-stores
 
       - name: Upload full Homebrew (Formula + Cask) & Scoop store manifests
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: silo-store-manifests-full
           path: full-stores/**
@@ -408,7 +408,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry (ghcr.io)
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -419,7 +419,7 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -471,7 +471,7 @@ jobs:
       contents: read
     steps:
       - name: Download rendered store manifests (Formula + Cask + Scoop)
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: silo-store-manifests-full
           path: stores

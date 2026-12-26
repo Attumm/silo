@@ -38,9 +38,9 @@ Silo indexes your files into memory in the background, so browsing, searching an
 
 **Desktop App**
 
-Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.1`)](https://github.com/Attumm/silo/releases/tag/v1.2.1) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.2`)](https://github.com/Attumm/silo/releases/tag/v1.2.2) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
 
-On **macOS**, you can also install **`Silo.app`** directly via Homebrew Cask (or our SHA-256 verified installer) to open immediately on macOS 15+ without a Gatekeeper prompt:
+On **macOS**, you can also install **`Silo.app`** directly via **[Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap)** (or our SHA-256 verified installer) to open immediately on macOS 15+ without a Gatekeeper prompt:
 ```bash
 brew install --cask attumm/tap/silo
 # or without Homebrew:
@@ -55,15 +55,25 @@ docker run -d --name silo -p 8000:8000 \
   ghcr.io/attumm/silo:latest -readonly=true
 ```
 
-**macOS & Linux CLI**
+**macOS & Linux CLI** ([Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap))
 ```bash
+# Homebrew (macOS & Linux)
+brew install attumm/tap/silo
+
+# Or one-line SHA-256 verified installer
 curl -fsSL https://attumm.github.io/silo/install.sh | sh
 silo -base ~/Videos -readonly=true
 ```
 
+**Windows CLI** ([Attumm/scoop-bucket](https://github.com/Attumm/scoop-bucket))
+```powershell
+scoop bucket add attumm https://github.com/Attumm/scoop-bucket
+scoop install silo
+```
+
 Then open **http://localhost:8000/modern/** — your folder, browsable, searchable and playable.
 
-> Windows, ARM, Go toolchain and the `ffmpeg` image: see [Installation](https://attumm.github.io/silo/getting-started/installation/), or grab a binary from [Releases](https://github.com/Attumm/silo/releases).
+> Direct `.tar.gz`/`.zip` archives, ARM, Go toolchain and the `ffmpeg` image: see [Installation](https://attumm.github.io/silo/getting-started/installation/), or grab a binary from [Releases](https://github.com/Attumm/silo/releases).
 
 ---
 

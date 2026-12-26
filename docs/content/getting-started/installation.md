@@ -36,7 +36,7 @@ curl -fsSL https://attumm.github.io/silo/install.sh | sh
 To install into `~/.local/bin` without `sudo`, or pin a version:
 
 ```bash
-SILO_VERSION=v1.2.1 INSTALL_DIR="$HOME/.local/bin" \
+SILO_VERSION=v1.2.2 INSTALL_DIR="$HOME/.local/bin" \
   sh -c "$(curl -fsSL https://attumm.github.io/silo/install.sh)"
 ```
 
@@ -49,6 +49,9 @@ Download prebuilt `.tar.gz` and `.zip` archives (plus `SHA256SUMS`) directly fro
 - **Windows**: `silo_<version>_windows_amd64.zip` · `silo_<version>_windows_arm64.zip`
 
 ## Package Managers
+
+- **Homebrew Tap**: [Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap) (`Casks/silo.rb` & `Formula/silo.rb`)
+- **Windows Scoop Bucket**: [Attumm/scoop-bucket](https://github.com/Attumm/scoop-bucket) (`bucket/silo.json`)
 
 ```bash
 # Go 1.24+ toolchain
