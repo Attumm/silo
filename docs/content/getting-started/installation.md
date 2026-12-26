@@ -50,6 +50,9 @@ Download prebuilt `.tar.gz` and `.zip` archives (plus `SHA256SUMS`) directly fro
 
 ## Package Managers
 
+- **Homebrew Tap**: [Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap) (`Casks/silo.rb` & `Formula/silo.rb`)
+- **Windows Scoop Bucket**: [Attumm/scoop-bucket](https://github.com/Attumm/scoop-bucket) (`bucket/silo.json`)
+
 ```bash
 # Go 1.24+ toolchain
 CGO_ENABLED=0 go install github.com/Attumm/silo/cmd/silo@latest
