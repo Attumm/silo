@@ -14,10 +14,7 @@ Point Silo at a folder (or an S3 bucket) and it is instantly available as a web 
 Silo indexes your files into memory in the background, so browsing, searching and feeds never touch the disk. That is what makes it safe to put on the internet: one process can serve millions of requests per hour, and a traffic spike costs you RAM lookups, not disk I/O.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/static/screenshot-modern-dark.png">
-    <img src="docs/static/screenshot-modern.png" alt="Silo web UI showing a media library with music, video, photos and books, ShadowMeta tags, and feed and mount links for VLC, DLNA, Subsonic, OPDS, WebDAV and S3" width="900">
-  </picture>
+  <img src="docs/static/readme-hero.png" alt="Silo — Turn any folder into a personal media & file hub with DLNA, Subsonic, WebDAV, OPDS, S3 and RSS/VLC" width="900">
 </p>
 
 [Quick start](#quick-start) | [Use it with…](#use-it-with) | [Sharing online](#sharing-it-online) | [How it compares](#how-silo-compares) | [Configuration](#configuration) | [How it works](#how-it-works) | [Docs](https://attumm.github.io/silo/)
