@@ -15,6 +15,7 @@ Open **[Silo Downloads](../../downloads/)** or **[GitHub Releases](https://githu
 - **macOS (`WKWebView` + Menu-Bar Tray, macOS 11+)**:
   - **Homebrew Cask (recommended — installs `/Applications/Silo.app` ready to open with zero Gatekeeper prompt)**:
     ```bash
+    brew tap attumm/tap && brew trust attumm/tap
     brew install --cask attumm/tap/silo
     ```
   - **One-line `Silo.app` installer (verifies `SHA-256` & `codesign`, quarantine-free)**:
@@ -22,7 +23,7 @@ Open **[Silo Downloads](../../downloads/)** or **[GitHub Releases](https://githu
     curl -fsSL https://attumm.github.io/silo/install.sh | sh -s -- --desktop
     ```
   - **Direct `.dmg` download**: Open `Silo-<version>-macOS-arm64.dmg` (Apple Silicon) or `Silo-<version>-macOS-amd64.dmg` (Intel) and drag **`Silo.app`** to **`Applications`**. Because builds are ad-hoc signed rather than Apple-notarized, macOS 15 Sequoia requires allowing first launch via **System Settings → Privacy & Security → Open Anyway** (or running `xattr -dr com.apple.quarantine /Applications/Silo.app`).
-- **Windows (`WebView2` + System Tray)**: Double-click `Silo-<version>-Windows-x64.exe` or `Silo-<version>-Windows-arm64.exe` — opens in its own native desktop window and lives in the Windows System Tray when closed.
+- **Windows (`WebView2` + System Tray)**: Double-click `Silo-<version>-Windows-x64.exe` or `Silo-<version>-Windows-arm64.exe` — opens in its own native desktop window and lives in the Windows System Tray when closed. Because builds are currently unsigned, Windows SmartScreen may show a one-time prompt: click **More info → Run anyway**.
 - **Linux (`WebKit2GTK` + System Tray)**: Double-click `silo-desktop_<version>_amd64.deb` / `arm64.deb` in Software Center, or double-click the standalone `Silo-<version>-Linux-x86_64.AppImage` / `aarch64.AppImage`.
 
 ## macOS & Linux CLI (One-Line Installer)
@@ -58,6 +59,7 @@ Download prebuilt `.tar.gz` and `.zip` archives (plus `SHA256SUMS`) directly fro
 CGO_ENABLED=0 go install github.com/Attumm/silo/cmd/silo@latest
 
 # Homebrew Desktop App (`Silo.app` on macOS) & CLI (macOS / Linux)
+brew tap attumm/tap && brew trust attumm/tap
 brew install --cask attumm/tap/silo
 brew install attumm/tap/silo
 ```
