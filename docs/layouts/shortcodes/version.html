@@ -1,0 +1,1 @@
+{{- strings.TrimPrefix "v" (strings.TrimSpace (or (getenv "HUGO_SILO_VERSION") .Site.Params.version)) -}}

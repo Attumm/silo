@@ -36,7 +36,7 @@ def repo_base_version() -> str:
         v = ver_file.read_text(encoding="utf-8").strip().lstrip("v")
         if v and v[0].isdigit():
             return v.split("-")[0]
-    return "1.2.5"
+    raise RuntimeError(f"VERSION file missing or invalid: {ver_file}")
 
 ICNS_SIZES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),    # 16x16 (hand-pixeled design/icon/icon-16.png, byte-identical)
