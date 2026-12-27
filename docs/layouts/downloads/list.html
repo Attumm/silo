@@ -42,8 +42,8 @@
         <div class="dl-macos-helper">
           <div><strong>macOS 15+ (no Gatekeeper prompt):</strong></div>
           <div class="dl-macos-cmd-row">
-            <code>brew install --cask attumm/tap/silo</code>
-            <button type="button" class="dl-mini-copy" data-copy-cmd="brew install --cask attumm/tap/silo" aria-live="polite">Copy</button>
+            <code>brew tap attumm/tap &amp;&amp; brew trust attumm/tap &amp;&amp; brew install --cask attumm/tap/silo</code>
+            <button type="button" class="dl-mini-copy" data-copy-cmd="brew tap attumm/tap && brew trust attumm/tap && brew install --cask attumm/tap/silo" aria-live="polite">Copy</button>
           </div>
           <div style="margin-top:6px;">Or for a downloaded <code>.dmg</code>: allow in <strong>Privacy &amp; Security → Open Anyway</strong>, or run <code>xattr -dr com.apple.quarantine /Applications/Silo.app</code>.</div>
         </div>
@@ -71,6 +71,9 @@
           </a>
         </div>
         <p class="dl-card-foot">Single-file GUI executable · Zero console</p>
+        <div class="dl-macos-helper">
+          <div><strong>First launch (unsigned build):</strong> if Windows SmartScreen prompts, click <strong>More info → Run anyway</strong>.</div>
+        </div>
       </article>
 
       <!-- 3. Linux -->

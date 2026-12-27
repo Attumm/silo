@@ -38,15 +38,16 @@ Silo indexes your files into memory in the background, so browsing, searching an
 
 **Desktop App**
 
-Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.3`)](https://github.com/Attumm/silo/releases/tag/v1.2.3) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
+Download the native desktop app from [attumm.github.io/silo/downloads/](https://attumm.github.io/silo/downloads/) or [Releases (`v1.2.4`)](https://github.com/Attumm/silo/releases/tag/v1.2.4) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage` / `.deb`). Pick a folder, flip on the protocols you want, and scan the QR code from your phone.
 
 On **macOS**, you can also install **`Silo.app`** directly via **[Attumm/homebrew-tap](https://github.com/Attumm/homebrew-tap)** (or our SHA-256 verified installer) to open immediately on macOS 15+ without a Gatekeeper prompt:
 ```bash
+brew tap attumm/tap && brew trust attumm/tap
 brew install --cask attumm/tap/silo
 # or without Homebrew:
 curl -fsSL https://attumm.github.io/silo/install.sh | sh -s -- --desktop
 ```
-*(If opening a browser-downloaded `.dmg` directly on macOS 15 Sequoia, allow first launch in **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Silo.app`.)*
+*(If opening a browser-downloaded `.dmg` directly on macOS 15 Sequoia, allow first launch in **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine /Applications/Silo.app`. On **Windows**, because the `.exe` is unsigned, SmartScreen may prompt once — click **More info → Run anyway**.)*
 
 **Docker**
 ```bash
