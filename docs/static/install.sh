@@ -13,7 +13,7 @@
 #   curl -fsSL https://attumm.github.io/silo/install.sh | sh -s -- --desktop
 #
 #   # Pin a version or custom directory:
-#   SILO_VERSION=v1.2.4 INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
+#   SILO_VERSION=v1.2.5 INSTALL_DIR="$HOME/.local/bin" sh scripts/install.sh
 
 set -eu
 
