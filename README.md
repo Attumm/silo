@@ -7,22 +7,32 @@
 [![Zero Go Dependencies](https://img.shields.io/badge/go.mod-0%20dependencies-00ADD8.svg)](./go.mod)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-**Turn any directory into a shareable media station that works across your browser, TV, media players, music apps and e-readers. Built for online traffic.**
+**Make any directory into a NAS shareable across your network — no more USBs.**
 
-Point Silo at a folder (or an S3 bucket) and it is instantly available as a web app, on your Smart TV, in VLC, in your music and podcast apps, on your e-reader, and as a drive in Finder or Explorer — all from one small binary with no database and no dependencies.
+Point Silo at any folder (or an S3 bucket), scan the built-in Wi-Fi QR code, and it is instantly available on your phone, Smart TV, Finder or Explorer network drive, VLC, music and podcast apps, e-reader, and browser — all from one small binary with no database, no accounts, and no dependencies.
 
-Silo indexes your files into memory in the background, so browsing, searching and feeds never touch the disk. That is what makes it safe to put on the internet: one process can serve millions of requests per hour, and a traffic spike costs you RAM lookups, not disk I/O.
+Silo indexes your files into memory in the background, so browsing, searching and feeds never touch the disk. That is what makes it safe to put on the internet too: one process can serve millions of requests per hour, and a traffic spike costs you RAM lookups, not disk I/O.
 
 <p align="center">
-  <img src="docs/static/readme-hero.png" alt="Silo — Turn any folder into a personal media & file hub with DLNA, Subsonic, WebDAV, OPDS, S3 and RSS/VLC" width="900">
+  <img src="docs/static/readme-hero.png" alt="Silo — Make any directory into a NAS shareable across your network — no more USBs (Desktop app with Wi-Fi QR code, DLNA, WebDAV, Subsonic, OPDS, S3 and RSS/VLC)" width="900">
 </p>
 
-[Quick start](#quick-start) | [Use it with…](#use-it-with) | [Sharing online](#sharing-it-online) | [How it compares](#how-silo-compares) | [Configuration](#configuration) | [How it works](#how-it-works) | [Docs](https://attumm.github.io/silo/)
+<p align="center">
+  <a href="docs/static/silo-demo.mp4" title="Watch 720p HD MP4 demo (16s)">
+    <img src="docs/static/silo-demo.gif" alt="16-second Silo walkthrough: pick any folder, scan the Wi-Fi QR code on your phone, browse & stream in /modern/, and install in one command" width="900">
+  </a>
+  <br>
+  <sub>🎬 16-second walkthrough · <a href="docs/static/silo-demo.mp4"><b>Watch crisp 720p HD MP4 video</b></a></sub>
+</p>
+
+[Quick start](#quick-start) | [Instant Wi-Fi QR](#instant-wi-fi-qr--no-more-usbs) | [Use it with…](#use-it-with) | [Sharing online](#sharing-it-online) | [How it compares](#how-silo-compares) | [Configuration](#configuration) | [How it works](#how-it-works) | [Docs](https://attumm.github.io/silo/)
 
 ---
 
 ## Features
 
+* **Instant folder NAS — no more USBs**: turn any directory into a network drive and media hub in one click instead of copying files onto thumb drives.
+* **Scan & play via Wi-Fi QR code**: the native desktop app generates a live Wi-Fi QR code (`http://<lan-ip>:8000/`) automatically — point your phone or tablet camera at your screen to browse, stream, or open in native apps with zero pairing codes or accounts.
 * **One folder, every screen**: responsive phone & tablet web app (`/`), full desktop browser workspace (`/modern/`), Smart TV (DLNA), VLC / MPV, music apps (OpenSubsonic), podcast apps (RSS), e-readers (OPDS), Finder / Explorer (WebDAV) and S3 tools.
 * **Built for online traffic**: requests are served from an in-memory index, never from disk scans. Instant search and listings, even for huge libraries.
 * **Safe to share**: read-only mode, API-key protected writes, a write-only upload inbox for guests, and built-in HTTPS.
@@ -72,6 +82,40 @@ scoop install silo
 Then open **http://localhost:8000/modern/** — your folder, browsable, searchable and playable.
 
 > Direct `.tar.gz`/`.zip` archives, ARM, Go toolchain and the `ffmpeg` image: see [Installation](https://attumm.github.io/silo/getting-started/installation/), or grab a binary from [Releases](https://github.com/Attumm/silo/releases).
+
+---
+
+## Instant Wi-Fi QR — no more USBs
+
+In the Desktop App, picking any directory immediately renders a **Connect a phone** Wi-Fi QR code in the sidebar (generated locally in pure Go — zero external QR services) alongside one-click **Open in Browser** and **Mount in Finder / Explorer** buttons:
+
+1. **Choose any folder** on your Mac, Windows PC, or Linux machine and toggle on the protocols you want (Web UI, DLNA / Smart TV, Music / Subsonic, WebDAV, Podcast RSS, OPDS e-books, S3 API).
+2. **Scan the QR code** with your phone or tablet camera on Wi-Fi — your directory opens right away with touch-friendly browsing, seekable video/audio playback, and an **Open in…** sheet for VLC, Subsonic music players, OPDS e-readers, Podcasts, and the iOS / Android Files app.
+3. **Mount it like a NAS** on any laptop on your network via Finder (`⌘K`) or Windows Explorer (`\\<ip>@8000\DavWWWRoot\webdav\`) — no USB sticks, AirDrop limits, or cloud uploads.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/static/hero-desktop-dark.png">
+    <img src="docs/static/hero-desktop-light.png" alt="Silo native desktop app showing Choose Folder, protocol toggles, Connect a phone Wi-Fi QR code card, file explorer, and video preview" width="820">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-browse-dark.png">
+    <img src="design/screenshots/phone-390x844-browse-light.png" alt="Phone after scanning Silo Wi-Fi QR code: browse files" width="260">
+  </picture>
+  &nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-player-dark.png">
+    <img src="design/screenshots/phone-390x844-player-light.png" alt="Phone after scanning Silo Wi-Fi QR code: stream video" width="260">
+  </picture>
+  &nbsp;&nbsp;
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-open-in-dark.png">
+    <img src="design/screenshots/phone-390x844-open-in-light.png" alt="Phone after scanning Silo Wi-Fi QR code: Open in VLC, Subsonic, Podcast, OPDS, WebDAV" width="260">
+  </picture>
+</p>
 
 ---
 

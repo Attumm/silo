@@ -74,3 +74,36 @@ func TestWorkflowMacOSRunnerBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestReadmeVideoQRAndNASTaglineContract(t *testing.T) {
+	readmeRaw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatalf("read README.md: %v", err)
+	}
+	readme := string(readmeRaw)
+
+	for _, want := range []string{
+		"Make any directory into a NAS shareable across your network — no more USBs.",
+		"silo-demo.mp4",
+		"silo-demo.gif",
+		"Instant Wi-Fi QR — no more USBs",
+		"docs/static/hero-desktop-light.png",
+	} {
+		if !strings.Contains(readme, want) {
+			t.Fatalf("README.md missing required showcase element %q", want)
+		}
+	}
+
+	for _, asset := range []string{
+		"docs/static/readme-hero.png",
+		"docs/static/silo-demo.mp4",
+		"docs/static/silo-demo.gif",
+		"docs/static/hero-desktop-light.png",
+		"docs/static/hero-desktop-dark.png",
+	} {
+		info, err := os.Stat(filepath.Join("..", "..", asset))
+		if err != nil || info.Size() < 10*1024 {
+			t.Fatalf("expected non-empty media asset %s (err=%v)", asset, err)
+		}
+	}
+}
