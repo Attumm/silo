@@ -83,14 +83,25 @@ func TestReadmeVideoQRAndNASTaglineContract(t *testing.T) {
 	readme := string(readmeRaw)
 
 	for _, want := range []string{
-		"Make any directory into a NAS shareable across your network — no more USBs.",
+		"Make any directory into a NAS shareable across your network, no more USBs.",
 		"silo-demo.mp4",
 		"silo-demo.gif",
-		"Instant Wi-Fi QR — no more USBs",
+		"Instant Wi-Fi QR: no more USBs",
 		"docs/static/hero-desktop-light.png",
 	} {
 		if !strings.Contains(readme, want) {
 			t.Fatalf("README.md missing required showcase element %q", want)
+		}
+	}
+	for _, forbidden := range []string{
+		"NAS shareable across your network —",
+		"NAS — no more USBs",
+		"QR — no more USBs",
+		"Scan the QR code —",
+		"with your phone or tablet camera on Wi-Fi —",
+	} {
+		if strings.Contains(readme, forbidden) {
+			t.Fatalf("README.md still contains forbidden em-dash phrasing %q", forbidden)
 		}
 	}
 
