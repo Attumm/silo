@@ -7,7 +7,7 @@ disableKinds = ["taxonomy", "term", "RSS"]
 
 [params]
   github = "https://github.com/Attumm/silo"
-  tagline = "Make any directory into a NAS shareable across your network — no more USBs."
+  tagline = "Make any directory into a NAS shareable across your network, no more USBs."
 
 [markup]
   [markup.highlight]
