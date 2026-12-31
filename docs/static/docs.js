@@ -7,7 +7,7 @@
 
   var body = document.body;
   var repo = (body && body.getAttribute("data-repo")) || "Attumm/silo";
-  var fallbackVer = ((body && body.getAttribute("data-version")) || "1.2.5").replace(/^v/, "");
+  var fallbackVer = ((body && body.getAttribute("data-version")) || "").replace(/^v/, "");
   var downloadsUrl = (body && body.getAttribute("data-downloads-url")) || "/silo/downloads/";
 
   // -------------------------------------------------------------------------

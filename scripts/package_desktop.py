@@ -31,12 +31,12 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 def repo_base_version() -> str:
-    ver_file = REPO_ROOT / "VERSION"
-    if ver_file.is_file():
-        v = ver_file.read_text(encoding="utf-8").strip().lstrip("v")
-        if v and v[0].isdigit():
-            return v.split("-")[0]
-    return "1.2.5"
+    for ver_file in (REPO_ROOT / "VERSION", REPO_ROOT / "internal" / "config" / "VERSION"):
+        if ver_file.is_file():
+            v = ver_file.read_text(encoding="utf-8").strip().lstrip("v")
+            if v and v[0].isdigit():
+                return v.split("-")[0]
+    return "0.0.0"
 
 ICNS_SIZES: tuple[tuple[bytes, int], ...] = (
     (b"icp4", 16),    # 16x16 (hand-pixeled design/icon/icon-16.png, byte-identical)
