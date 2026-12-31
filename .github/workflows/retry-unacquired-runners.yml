@@ -34,7 +34,7 @@ jobs:
           echo "Run ${RUN_ID} (attempt ${ATTEMPT}): unacquired_runner_cancellations=${UNACQUIRED}, real_job_failures=${CODE_FAILS}"
           if [[ "$UNACQUIRED" -gt 0 && "$CODE_FAILS" -eq 0 ]]; then
             echo "All failures in run ${RUN_ID} were hosted-runner queue timeouts (runner_id=0); triggering gh run rerun --failed..."
-            gh run rerun "$RUN_ID" --repo "$REPO" --failed
+            gh run rerun "$RUN_ID" --repo "$REPO" --failed || echo "Run ${RUN_ID} was already superseded or re-queued; skipping."
           else
             echo "Skipping auto-rerun (either real test/build failure occurred or no unacquired-runner cancellation detected)."
           fi

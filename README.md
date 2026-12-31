@@ -18,11 +18,11 @@ Silo indexes your files into memory in the background, so browsing, searching an
 </p>
 
 <p align="center">
-  <a href="https://attumm.github.io/silo/silo-demo.mp4" title="Watch full HD MP4 demo (16s)">
+  <a href="docs/static/silo-demo.mp4" title="Watch 720p HD MP4 demo (16s)">
     <img src="docs/static/silo-demo.gif" alt="16-second Silo walkthrough: pick any folder, scan the Wi-Fi QR code on your phone, browse & stream in /modern/, and install in one command" width="900">
   </a>
   <br>
-  <sub>🎬 16-second walkthrough · <a href="https://attumm.github.io/silo/silo-demo.mp4"><b>Watch crisp 1080p/720p MP4 video</b></a> (<a href="docs/static/silo-demo.mp4">repo MP4</a>)</sub>
+  <sub>🎬 16-second walkthrough · <a href="docs/static/silo-demo.mp4"><b>Watch crisp 720p HD MP4 video</b></a></sub>
 </p>
 
 [Quick start](#quick-start) | [Instant Wi-Fi QR](#instant-wi-fi-qr--no-more-usbs) | [Use it with…](#use-it-with) | [Sharing online](#sharing-it-online) | [How it compares](#how-silo-compares) | [Configuration](#configuration) | [How it works](#how-it-works) | [Docs](https://attumm.github.io/silo/)
@@ -101,11 +101,20 @@ In the Desktop App, picking any directory immediately renders a **Connect a phon
 </p>
 
 <p align="center">
-  <img src="design/screenshots/phone-390x844-browse-light.png" alt="Phone after scanning Silo Wi-Fi QR code: browse files" width="260">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-browse-dark.png">
+    <img src="design/screenshots/phone-390x844-browse-light.png" alt="Phone after scanning Silo Wi-Fi QR code: browse files" width="260">
+  </picture>
   &nbsp;&nbsp;
-  <img src="design/screenshots/phone-390x844-player-light.png" alt="Phone after scanning Silo Wi-Fi QR code: stream video" width="260">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-player-dark.png">
+    <img src="design/screenshots/phone-390x844-player-light.png" alt="Phone after scanning Silo Wi-Fi QR code: stream video" width="260">
+  </picture>
   &nbsp;&nbsp;
-  <img src="design/screenshots/phone-390x844-open-in-light.png" alt="Phone after scanning Silo Wi-Fi QR code: Open in VLC, Subsonic, Podcast, OPDS, WebDAV" width="260">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/screenshots/phone-390x844-open-in-dark.png">
+    <img src="design/screenshots/phone-390x844-open-in-light.png" alt="Phone after scanning Silo Wi-Fi QR code: Open in VLC, Subsonic, Podcast, OPDS, WebDAV" width="260">
+  </picture>
 </p>
 
 ---
