@@ -1,4 +1,4 @@
-.PHONY: build build-desktop quality-gate check test-go fuzz bench profile test-docker test-artifacts release-dry-run docs view-docs hooks
+.PHONY: build build-desktop quality-gate check test-go fuzz bench profile test-docker test-artifacts release-dry-run docs view-docs hooks bump
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o silo ./cmd/silo
@@ -51,3 +51,8 @@ view-docs:
 hooks:
 	git config core.hooksPath .githooks
 	@echo "Installed .githooks (pre-push runs Go static + race + zero-syscall Cache + coverage + fuzz + bench/pprof gate)."
+
+bump:
+	@test -n "$(V)" || (echo "Usage: make bump V=X.Y.Z" >&2; exit 1)
+	@printf '%s\n' "$(V)" | tee VERSION internal/config/VERSION >/dev/null
+	@echo "Bumped VERSION and internal/config/VERSION to $(V)"

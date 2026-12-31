@@ -63,7 +63,7 @@ jobs:
           retention-days: 2
 
   artifact-gate-macos:
-    name: "Gate 4 (macOS): Native .dmg + Silo.app WKWebView/Cocoa Verification & Unpacked CLI CUJs"
+    name: "Gate 4 (macOS 15): Native .dmg (minos<=11.0), LaunchServices + WKWebView/Cocoa & Unpacked CLI CUJs"
     runs-on: macos-15
     needs: go-gate
     steps:
@@ -78,7 +78,7 @@ jobs:
           fi
       - name: Run Granary Amber UI & Icon Contract Gate on macOS
         run: python3 scripts/granary_amber_contract.py
-      - name: Run Gate 4 macOS .dmg, codesign, otool & Live Silo.app Cocoa + WKWebView E2E
+      - name: Run Gate 4 macOS .dmg, minos<=11.0, codesign, LaunchServices open & Live Silo.app Cocoa + WKWebView E2E
         env:
           SILO_DESKTOP_LIVE_WINDOW: "1"
         run: python3 scripts/e2e_artifacts.py --skip-docker --export-artifacts-dir dist/ci-macos
@@ -105,38 +105,10 @@ jobs:
           SILO_DESKTOP_LIVE_WINDOW: "1"
         run: python scripts/e2e_artifacts.py --skip-docker
 
-  artifact-gate-macos-15-install:
-    name: "Gate 4 (macOS 15 Older-OS Install): Mount macos-latest .dmg & Launch via LaunchServices"
-    runs-on: macos-15
-    needs: [artifact-gate-linux, artifact-gate-macos]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: gate4-linux-artifacts
-          path: prebuilt
-      - uses: actions/download-artifact@v8
-        with:
-          name: gate4-macos-dmgs
-          path: prebuilt
-      - name: Ensure Rosetta 2 is installed for Intel (amd64) .dmg live verification on macOS 15
-        run: |
-          if [[ "$(uname -m)" == "arm64" ]] && ! arch -x86_64 /usr/bin/true >/dev/null 2>&1; then
-            sudo softwareupdate --install-rosetta --agree-to-license || true
-          fi
-      - name: Install & Open macos-latest .dmg (arm64 + amd64) on macOS 15 Sequoia via LaunchServices + WKWebView
-        env:
-          SILO_DESKTOP_LIVE_WINDOW: "1"
-        run: |
-          python3 scripts/e2e_artifacts.py \
-            --skip-docker \
-            --verify-cli-dir prebuilt \
-            --verify-desktop-dir prebuilt
-
   artifact-gate-combined-parity:
     name: "Gate 4 (Combined 15-Asset Release): SHA256SUMS, Store Manifests & docs.js 1-to-1 Parity"
     runs-on: ubuntu-latest
-    needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-macos-15-install, artifact-gate-windows]
+    needs: [artifact-gate-linux, artifact-gate-macos, artifact-gate-windows]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8

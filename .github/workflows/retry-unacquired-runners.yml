@@ -1,0 +1,40 @@
+name: Auto-Retry Unacquired Hosted Runners
+
+on:
+  workflow_run:
+    workflows:
+      - "Quality Gate"
+      - "Build and Release Binaries"
+    types:
+      - completed
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-unacquired:
+    name: "Auto-Rerun Cancelled Hosted-Runner Queue Timeouts"
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    steps:
+      - name: Rerun failed jobs only when cancelled before runner acquisition
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          JOBS_JSON="$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100")"
+          CODE_FAILS="$(printf '%s' "$JOBS_JSON" | jq '[.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped" and (.conclusion != "cancelled" or (.runner_id // 0) != 0))] | length')"
+          UNACQUIRED="$(printf '%s' "$JOBS_JSON" | jq '[.jobs[] | select(.conclusion == "cancelled" and (.runner_id // 0) == 0)] | length')"
+          echo "Run ${RUN_ID} (attempt ${ATTEMPT}): unacquired_runner_cancellations=${UNACQUIRED}, real_job_failures=${CODE_FAILS}"
+          if [[ "$UNACQUIRED" -gt 0 && "$CODE_FAILS" -eq 0 ]]; then
+            echo "All failures in run ${RUN_ID} were hosted-runner queue timeouts (runner_id=0); triggering gh run rerun --failed..."
+            gh run rerun "$RUN_ID" --repo "$REPO" --failed || echo "Run ${RUN_ID} was already superseded or re-queued; skipping."
+          else
+            echo "Skipping auto-rerun (either real test/build failure occurred or no unacquired-runner cancellation detected)."
+          fi
